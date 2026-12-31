@@ -1,0 +1,293 @@
+import { lazy, Suspense, useEffect, useRef } from 'react';
+import { AlertCircle, Clock, MapPin, Phone, X } from 'lucide-react';
+import { CLINIC_IMAGES, CLINIC_INFO, type BookingRequest } from '../data/clinic';
+import type { CreateServerBookingResponse } from '../utils/bookingsApi';
+import { formatIsoToDisplay } from '../utils/bookingSchedule';
+import { AppointmentBookingForm } from '../components/AppointmentBookingForm';
+import { ClinicImage } from '../components/ClinicImage';
+import { DoctorEmblem } from '../components/DoctorEmblem';
+import { ParallaxVisual, ScrollReveal } from '../components/MotionPrimitives';
+
+const ClinicDirectionsMap = lazy(() =>
+  import('../components/ClinicDirectionsMap').then((m) => ({ default: m.ClinicDirectionsMap })),
+);
+
+interface BookingPageProps {
+  initialReason?: string;
+  scrollToFormTrigger?: number;
+  savedBookings: BookingRequest[];
+  onSubmitBooking: (
+    booking: Omit<BookingRequest, 'id' | 'createdAt'>,
+  ) => Promise<CreateServerBookingResponse>;
+  onDismissSavedBooking: (id: string) => void;
+}
+
+export function BookingPage({
+  initialReason,
+  scrollToFormTrigger,
+  savedBookings,
+  onSubmitBooking,
+  onDismissSavedBooking,
+}: BookingPageProps) {
+  const bookingFormRef = useRef<HTMLElement>(null);
+  const patientNameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!scrollToFormTrigger) return;
+    const rafId = window.requestAnimationFrame(() => {
+      bookingFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    const isFinePointer = window.matchMedia?.('(pointer: fine)').matches ?? true;
+    const focusTimer = isFinePointer
+      ? window.setTimeout(() => {
+          patientNameInputRef.current?.focus({ preventScroll: true });
+        }, 350)
+      : undefined;
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      if (focusTimer !== undefined) {
+        window.clearTimeout(focusTimer);
+      }
+    };
+  }, [scrollToFormTrigger]);
+
+  return (
+    <>
+      {/* Hero Header */}
+      <section className="max-w-6xl mx-auto w-full px-gutter-md md:px-page-margin pt-gutter-md md:pt-gutter-lg">
+        <div className="surface-hero rim-hero rounded-[24px] md:rounded-[32px] p-gutter-lg md:p-gutter-xl text-hero-text grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-center">
+          <div className="lg:col-span-7 flex flex-col gap-gutter-md">
+            <div className="flex flex-col gap-gutter-xs max-w-2xl">
+              <span className="inline-flex items-center gap-1.5 font-label text-label-md text-hero-accent tracking-wider uppercase">
+                <DoctorEmblem variant="dark" className="w-6 h-6 shrink-0" />
+                <span>
+                  {CLINIC_INFO.clinicName} · {CLINIC_INFO.doctorFull}
+                </span>
+              </span>
+              <h1 className="font-display font-light text-display-lg-mobile md:text-display-lg text-hero-text text-balance">
+                Schedule your visit
+              </h1>
+              <p className="font-body text-body-md text-hero-body text-pretty">
+                Choose your preferred date and time below. No advance payment required—pay at the
+                clinic after your consultation.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                bookingFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                window.setTimeout(() => {
+                  patientNameInputRef.current?.focus({ preventScroll: true });
+                }, 350);
+              }}
+              className="glass-sheen self-start hero-cta-primary font-semibold rounded-full min-h-11 px-6 py-3 flex md:inline-flex items-center justify-between text-center shrink-0 cursor-pointer transition-colors duration-state-change"
+            >
+              <span className="font-label text-label-md block">
+                <span className="md:hidden">APPOINTMENT DETAILS</span>
+                <span className="hidden md:inline">CONSULTATION</span>
+              </span>
+            </button>
+          </div>
+          <div className="lg:col-span-5">
+            <ParallaxVisual speed={0.035} maxOffset={10} className="group overflow-hidden rounded-2xl">
+              <ClinicImage
+                src={CLINIC_IMAGES.doctorReadyToServe}
+                alt={`${CLINIC_INFO.doctorFull} welcoming patients at ${CLINIC_INFO.clinicName}`}
+                width={1100}
+                height={821}
+                loading="eager"
+                fallbackLabel={CLINIC_INFO.doctorFull}
+                className="w-full rounded-2xl border border-white/15 object-cover aspect-[4/3] shadow-xl media-zoom-hover"
+              />
+            </ParallaxVisual>
+          </div>
+        </div>
+      </section>
+
+      <div className="booking-glass-backdrop relative overflow-x-clip">
+        <div className="max-w-6xl mx-auto w-full px-gutter-md md:px-page-margin py-gutter-lg md:py-section grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg md:gap-gutter-xl items-start">
+          {/* Booking Form (8 cols) */}
+          <section
+            id="booking-form-section"
+            ref={bookingFormRef}
+            className="lg:col-span-8 booking-glass-teal-card glass-ambient-glow rounded-2xl p-gutter-md md:p-gutter-xl"
+          >
+          <AppointmentBookingForm
+            variant="page"
+            initialReason={initialReason}
+            savedBookings={savedBookings}
+            onSubmitBooking={onSubmitBooking}
+            nameInputRef={patientNameInputRef}
+          />
+        </section>
+
+        {/* Clinic Summary Sidebar (4 cols) */}
+        <ScrollReveal as="aside" delayMs={80} className="lg:col-span-4 flex flex-col gap-gutter-md md:gap-gutter-lg">
+          <div className="glass-surface glass-sheen glass-ambient-glow rounded-2xl p-gutter-md md:p-gutter-lg flex flex-col gap-gutter-md">
+            <div className="flex items-center gap-gutter-md pb-gutter-md border-b border-outline-variant">
+              <ClinicImage
+                src={CLINIC_IMAGES.doctorPortrait}
+                alt={CLINIC_INFO.doctorFull}
+                width={191}
+                height={256}
+                fallbackLabel="Dr. Saravan"
+                className="w-14 h-14 sm:w-16 sm:h-16 rounded-full object-cover object-top border border-border-avatar shrink-0"
+              />
+              <div className="flex flex-col">
+                <span className="inline-flex items-center gap-1.5 font-title text-title-md text-on-surface">
+                  <DoctorEmblem className="w-6 h-6 shrink-0" />
+                  <span>{CLINIC_INFO.doctorName}</span>
+                </span>
+                <span className="font-body text-body-sm text-on-surface-variant">
+                  {CLINIC_INFO.doctorRole}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-gutter-sm">
+              <div className="flex items-start gap-gutter-sm">
+                <MapPin className="w-5 h-5 text-primary mt-0.5 shrink-0" aria-hidden="true" />
+                <span className="font-body text-body-sm text-on-surface-variant">
+                  {CLINIC_INFO.address}
+                </span>
+              </div>
+              <div className="flex items-start gap-gutter-sm">
+                <Clock className="w-5 h-5 text-primary mt-0.5 shrink-0" aria-hidden="true" />
+                <div className="flex flex-col font-mono text-body-sm text-on-surface-variant tabular-nums">
+                  <span>Mon – Sat: {CLINIC_INFO.hoursWeekday}</span>
+                  <span>Sun: {CLINIC_INFO.hoursSunday}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-surface-variant border border-primary/35 rounded-2xl p-gutter-md md:p-gutter-lg flex flex-col gap-gutter-sm glass-sheen glass-ambient-glow">
+            <div className="flex items-center gap-gutter-sm">
+              <AlertCircle className="w-5 h-5 text-primary shrink-0" aria-hidden="true" />
+              <h2 className="font-title text-title-md text-on-surface">
+                Severe toothache or swelling?
+              </h2>
+            </div>
+            <p className="font-body text-body-sm text-on-surface-variant">
+              Call the clinic desk directly for same-day urgent pain relief during morning or
+              evening hours.
+            </p>
+            <div className="flex flex-wrap items-center gap-x-gutter-md gap-y-1 pt-0.5">
+              <a
+                href={CLINIC_INFO.phoneHref}
+                className="inline-flex items-center min-h-11 px-1 -mx-1 gap-gutter-xs font-mono text-mono-md text-primary hover:underline underline-offset-4 tabular-nums transition-colors"
+              >
+                <Phone className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{CLINIC_INFO.phoneDisplay}</span>
+              </a>
+              <a
+                href={CLINIC_INFO.alternatePhoneHref}
+                className="inline-flex items-center min-h-11 px-1 -mx-1 gap-gutter-xs font-mono text-mono-md text-primary hover:underline underline-offset-4 tabular-nums transition-colors"
+              >
+                <Phone className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Alt: {CLINIC_INFO.alternatePhoneDisplay}</span>
+              </a>
+            </div>
+          </div>
+
+          {savedBookings.length > 0 && (
+            <div className="bg-surface-container-lowest border border-border-panel rounded-2xl p-gutter-md md:p-gutter-lg flex flex-col gap-gutter-sm">
+              <div className="flex flex-col gap-1">
+                <h2 className="font-title text-title-md text-on-surface">
+                  Submitted this session ({savedBookings.length})
+                </h2>
+                <p className="font-body text-label-sm text-muted">
+                  Dismissing an item only clears it from this screen and does not cancel your
+                  clinic booking. To cancel or reschedule, call{' '}
+                  <a
+                    href={CLINIC_INFO.phoneHref}
+                    className="font-mono text-primary hover:underline underline-offset-2 tabular-nums"
+                  >
+                    {CLINIC_INFO.phoneDisplay}
+                  </a>
+                  .
+                </p>
+              </div>
+              <div className="flex flex-col gap-gutter-sm">
+                {savedBookings.map((booking) => (
+                  <div
+                    key={booking.id}
+                    className="pt-gutter-sm border-t border-outline-variant flex items-start justify-between gap-gutter-sm"
+                  >
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <span className="font-label text-label-md text-on-surface truncate">
+                        {booking.patientName}
+                        {(booking.patientAge || booking.patientGender) && (
+                          <span className="font-body text-body-sm text-on-surface-variant font-normal">
+                            {' '}
+                            ·{' '}
+                            {[
+                              booking.patientAge ? `${booking.patientAge} yrs` : '',
+                              booking.patientGender,
+                            ]
+                              .filter(Boolean)
+                              .join(', ')}
+                          </span>
+                        )}
+                      </span>
+                      {(booking.patientCity || booking.patientState) && (
+                        <span className="font-body text-body-sm text-on-surface-variant truncate">
+                          {[booking.patientCity, booking.patientState].filter(Boolean).join(', ')}
+                        </span>
+                      )}
+                      <span className="font-body text-body-sm text-on-surface-variant">
+                        {booking.visitReason}
+                      </span>
+                      <span className="font-mono text-label-md text-primary tabular-nums">
+                        {formatIsoToDisplay(booking.visitDate)} · {booking.timeSlot} (clinic-assigned)
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onDismissSavedBooking(booking.id)}
+                      aria-label={`Dismiss ${booking.patientName}'s appointment from this browser list (does not cancel booking)`}
+                      title="Dismiss from this screen (does not cancel booking)"
+                      className="inline-flex items-center justify-center w-11 h-11 rounded-lg text-muted hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer shrink-0"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </ScrollReveal>
+        </div>
+      </div>
+
+      {/* Interactive Directions Map */}
+      <ScrollReveal
+        as="section"
+        delayMs={60}
+        className="max-w-6xl mx-auto w-full px-gutter-md md:px-page-margin pt-gutter-xl md:pt-section pb-gutter-xl md:pb-section flex flex-col gap-gutter-md"
+      >
+        <div className="flex flex-col gap-gutter-xs max-w-prose">
+          <h2 className="font-headline font-light text-headline-md md:text-headline-lg text-on-surface text-balance">
+            Plan your route to the clinic
+          </h2>
+          <p className="font-body text-body-md text-on-surface-variant text-pretty">
+            Enter your starting landmark or use your location to check distance and travel time to{' '}
+            {CLINIC_INFO.clinicName}.
+          </p>
+        </div>
+        <Suspense
+          fallback={
+            <div
+              aria-label="Loading directions map"
+              className="w-full h-[280px] sm:h-[340px] lg:h-[380px] rounded-2xl border border-border-panel bg-surface-container-lowest flex items-center justify-center font-body text-body-sm text-muted"
+            >
+              Loading clinic map…
+            </div>
+          }
+        >
+          <ClinicDirectionsMap compact />
+        </Suspense>
+      </ScrollReveal>
+    </>
+  );
+}

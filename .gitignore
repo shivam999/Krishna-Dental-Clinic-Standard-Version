@@ -1,0 +1,28 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+.firebase/
+.aistudio/
+/data/
+.DS_Store
+*.log
+
+# SQLite databases and temporary files
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+
+# SQLite databases and runtime files
+*.sqlite*
+*.db*
+
+
+/Krishna-Dental-Clinic/
+/docs/.d69649.audit-and-plan.md
+/krishna-dental-clinic-smoother _ Google AI Studio- image 1.html
+/krishna-dental-clinic-smoother _ Google AI Studio- image 1_files/
+/src/data/clinic.ts.backup
