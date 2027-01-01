@@ -96,15 +96,15 @@ jobs:
             -c ssl_cert_file=/certs/server.crt \
             -c ssl_key_file=/certs/server.key
           for i in $(seq 1 30); do
-            if docker exec kdc-pg-ci pg_isready -U postgres -d kdc_ci >/dev/null 2>&1; then
+            if docker exec kdc-pg-ci pg_isready -h 127.0.0.1 -U postgres -d kdc_ci >/dev/null 2>&1; then
               break
             fi
             sleep 1
           done
-          docker exec kdc-pg-ci pg_isready -U postgres -d kdc_ci
-          docker exec -i -e PGPASSWORD=ci_pg_owner_pass kdc-pg-ci psql -U postgres -d kdc_ci -c "CREATE ROLE kdc_app LOGIN PASSWORD 'ci_pg_app_pass' NOBYPASSRLS;"
+          docker exec kdc-pg-ci pg_isready -h 127.0.0.1 -U postgres -d kdc_ci
+          docker exec -i -e PGPASSWORD=ci_pg_owner_pass kdc-pg-ci psql -h 127.0.0.1 -U postgres -d kdc_ci -c "CREATE ROLE kdc_app LOGIN PASSWORD 'ci_pg_app_pass' NOBYPASSRLS;"
           for f in supabase/migrations/*.sql; do
-            docker exec -i -e PGPASSWORD=ci_pg_owner_pass kdc-pg-ci psql -U postgres -d kdc_ci -v ON_ERROR_STOP=1 < "$f"
+            docker exec -i -e PGPASSWORD=ci_pg_owner_pass kdc-pg-ci psql -h 127.0.0.1 -U postgres -d kdc_ci -v ON_ERROR_STOP=1 < "$f"
           done
 
       - name: Run PostgreSQL parity and integration tests (zero skips required)
