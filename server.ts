@@ -41,6 +41,12 @@ import {
   type StoredAppointment,
 } from './server/db/index.ts';
 import {
+  buildPatientAppointmentEmail,
+  resolveEmailFromAddress,
+  sendResendEmail,
+  validateProductionEmailConfig,
+} from './server/emailNotifications.ts';
+import {
   buildOtpAuthUri,
   decryptTotpSecret,
   deriveMfaKeyMaterial,
@@ -1020,44 +1026,87 @@ async function sendWhatsAppToRecipient(options: {
   return { sent: false, provider: 'manual' };
 }
 
+const sentEmailDedupRegistry = new Set<string>();
+
 async function sendClinicEmailAlert(
   booking: AppointmentSlipPayload,
   clinicTextMessage: string,
 ): Promise<boolean> {
   const resendApiKey = process.env.RESEND_API_KEY?.trim();
   const clinicEmail = process.env.CLINIC_NOTIFY_EMAIL?.trim();
-  const fromEmail =
-    process.env.CLINIC_NOTIFY_FROM_EMAIL?.trim() || 'appointments@krishnadentalclinic.local';
+  const fromEmail = resolveEmailFromAddress({ isProduction: IS_PRODUCTION, env: process.env });
 
-  if (!resendApiKey || !clinicEmail) return false;
+  if (!resendApiKey || !clinicEmail || !fromEmail) return false;
 
-  try {
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${resendApiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: [clinicEmail],
-        subject: `New Appointment: ${booking.patientName} — ${formatAppointmentDisplayDate(
-          booking.visitDate,
-        )} (${booking.timeSlot})`,
-        text: clinicTextMessage,
-      }),
-      signal: AbortSignal.timeout(10000),
-    });
+  const result = await sendResendEmail(
+    {
+      apiKey: resendApiKey,
+      from: fromEmail,
+      to: clinicEmail,
+      subject: `New Appointment: ${booking.patientName} — ${formatAppointmentDisplayDate(
+        booking.visitDate,
+      )} (${booking.timeSlot})`,
+      text: clinicTextMessage,
+      idempotencyKey: `kdc-clinic-alert-${booking.id}`,
+    },
+    fetch,
+    { dedupRegistry: sentEmailDedupRegistry },
+  );
 
-    if (!response.ok) {
-      console.error('Clinic email alert failed with status:', response.status);
-      return false;
-    }
-    return true;
-  } catch (err) {
-    console.error('Clinic email alert error:', err instanceof Error ? err.message : 'unknown');
+  if (!result.sent) {
+    console.error(
+      `Clinic email alert failed (reason=${result.reason}${result.status ? `, status=${result.status}` : ''})`,
+    );
     return false;
   }
+  return true;
+}
+
+async function sendPatientAppointmentNotificationEmail(options: {
+  appointmentId: string;
+  patientEmail?: string;
+  visitDate: string;
+  timeSlot: string;
+  slipUrl: string;
+  cancelled?: boolean;
+}): Promise<boolean> {
+  const resendApiKey = process.env.RESEND_API_KEY?.trim();
+  const toEmail = options.patientEmail?.trim();
+  const fromEmail = resolveEmailFromAddress({ isProduction: IS_PRODUCTION, env: process.env });
+
+  if (!resendApiKey || !toEmail || !fromEmail) return false;
+
+  const payload = buildPatientAppointmentEmail({
+    clinicName: CLINIC_PDF_META.clinicName,
+    phone: `${CLINIC_PDF_META.phoneDisplay} / ${CLINIC_PDF_META.alternatePhoneDisplay}`,
+    reference: options.appointmentId.toUpperCase(),
+    date: formatAppointmentDisplayDate(options.visitDate),
+    timeSlot: options.timeSlot,
+    address: CLINIC_PDF_META.address,
+    slipUrl: options.slipUrl,
+    cancelled: options.cancelled,
+  });
+
+  const result = await sendResendEmail(
+    {
+      apiKey: resendApiKey,
+      from: fromEmail,
+      to: toEmail,
+      subject: payload.subject,
+      text: payload.text,
+      idempotencyKey: `kdc-patient-${options.cancelled ? 'cancel' : 'confirm'}-${options.appointmentId}`,
+    },
+    fetch,
+    { dedupRegistry: sentEmailDedupRegistry },
+  );
+
+  if (!result.sent) {
+    console.error(
+      `Patient email notification failed (type=${options.cancelled ? 'cancel' : 'confirm'}, reason=${result.reason}${result.status ? `, status=${result.status}` : ''})`,
+    );
+    return false;
+  }
+  return true;
 }
 
 // --- Clinic Desk Auth Helpers ---
@@ -1628,6 +1677,7 @@ function parsePaymentFilterQuery(query: Request['query']): PaymentFilterOptions 
 
 export async function startServer() {
   if (IS_PRODUCTION) {
+    validateProductionEmailConfig({ isProduction: true, env: process.env });
     if (!process.env.CLINIC_DESK_PASSCODE?.trim()) {
       console.warn(
         '[SECURITY WARNING] CLINIC_DESK_PASSCODE is not set in production. Clinic Desk login and /api/desk/setup remain locked until CLINIC_DESK_PASSCODE is configured.',
@@ -1966,18 +2016,28 @@ export async function startServer() {
 
     // 2. Secondary path: patient confirmation (ONLY sent here after booking is persisted)
     const patientMessage = buildWhatsAppConfirmationMessage(slipPayload, slipPageUrl);
-    const patientDelivery = await sendWhatsAppToRecipient({
-      recipientDigits: `91${stored.patientPhone}`,
-      bodyText: patientMessage,
-      interactiveBodyText: buildWhatsAppBodyWithoutUrl(slipPayload),
-      ctaUrl: slipPageUrl,
-      ctaLabel: 'View Slip / Cancel',
-    });
+    const [patientDelivery, patientEmailSent] = await Promise.all([
+      sendWhatsAppToRecipient({
+        recipientDigits: `91${stored.patientPhone}`,
+        bodyText: patientMessage,
+        interactiveBodyText: buildWhatsAppBodyWithoutUrl(slipPayload),
+        ctaUrl: slipPageUrl,
+        ctaLabel: 'View Slip / Cancel',
+      }),
+      sendPatientAppointmentNotificationEmail({
+        appointmentId: stored.id,
+        patientEmail: stored.patientEmail,
+        visitDate: stored.visitDate,
+        timeSlot: stored.timeSlot,
+        slipUrl: slipPageUrl,
+        cancelled: false,
+      }),
+    ]);
 
     await activeRuntime.bookings.updateAppointmentDeliveryMetadata(stored.id, {
       clinicNotified,
       clinicNotifyChannels: clinicChannels,
-      patientNotified: patientDelivery.sent,
+      patientNotified: patientDelivery.sent || patientEmailSent,
     });
 
     const bookedSlotMinutes = await activeRuntime.bookings.getBookedSlotMinutesForDate(stored.visitDate);
@@ -3568,16 +3628,28 @@ export async function startServer() {
     let confirmationUnavailable = false;
     if (cancellationResult.cancelledNow) {
       const { appointment } = cancellationResult;
+      const baseUrl = resolvePublicBaseUrl(req);
+      const slipPageUrl = `${baseUrl}/slip/${encodeURIComponent(code)}`;
       const cancellationMessage = [
         `Krishna Dental Clinic: your appointment (Ref ${appointment.id.toUpperCase()}) has been cancelled.`,
         'The appointment slot has been released. If you did not request this, please call the clinic.',
         `Phone: ${CLINIC_PDF_META.phoneDisplay} / ${CLINIC_PDF_META.alternatePhoneDisplay}`,
       ].join('\n');
-      const patientDelivery = await sendWhatsAppToRecipient({
-        recipientDigits: `91${appointment.patientPhone}`,
-        bodyText: cancellationMessage,
-      });
-      confirmationUnavailable = !patientDelivery.sent;
+      const [patientDelivery, patientEmailSent] = await Promise.all([
+        sendWhatsAppToRecipient({
+          recipientDigits: `91${appointment.patientPhone}`,
+          bodyText: cancellationMessage,
+        }),
+        sendPatientAppointmentNotificationEmail({
+          appointmentId: appointment.id,
+          patientEmail: appointment.patientEmail,
+          visitDate: appointment.visitDate,
+          timeSlot: appointment.timeSlot,
+          slipUrl: slipPageUrl,
+          cancelled: true,
+        }),
+      ]);
+      confirmationUnavailable = !patientDelivery.sent && !patientEmailSent;
     }
 
     res.setHeader('Cache-Control', 'private, no-store');

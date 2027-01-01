@@ -22,14 +22,30 @@
 
 ---
 
-## 2. Outstanding Security Items (Approved Scope)
+## 2. Phase 4 MFA Security Architecture & Operational Controls
 
-1. **TOTP MFA (`RFC 6238`) — Implemented Locally (PG `0007` Pending Live Validation):**
-   - `server/totpMfa.ts`: RFC 6238 TOTP (`30s` step, `±1` step clock drift, constant-time compare, replay rejection via `totp_last_step`).
-   - Secrets encrypted at rest via AES-256-GCM (`MFA_ENCRYPTION_KEY` / HKDF from `PORTAL_SESSION_SECRET`); 8 single-use recovery codes stored strictly as HMAC-SHA256 hashes.
-   - `kdc_portal_mfa_challenge` `HttpOnly; SameSite=Lax` (`Path=/api/portal/mfa`, 5-min TTL) cannot access `/api/portal/*` session routes; `/api/portal/mfa/verify` enforces `5` attempts / `15` min rate limit and audits `mfa_failed` / `mfa_recovery_used`.
-   - `/api/portal/mfa/disable` requires current password + valid code re-authentication and revokes other active sessions; `/api/portal/admin/accounts/:id/mfa/reset` revokes all target sessions and audits `mfa_reset`.
-2. **Private GitHub Remote & Branch Protection — Deferred by Owner (Local `main` Ready):** Local `.git` committed cleanly with `0` secrets; remote push awaits explicit approval.
-3. **Resend `.local` Sender Fallback & Patient Email Minimization — Pending Phase 5 Approval:** `server/emailNotifications.ts` remains unwired until Phase 5 is approved.
-4. **Sentry PII Scrubbing — Pending Phase 8 Approval.**
-5. **Isolated PostgreSQL `0006` & `0007` Security Audit — Pending Phase 6 Approval.**
+1. **Encryption-Key Rotation Behavior:**
+   - `server/totpMfa.ts` derives two independent 32-byte HKDF-SHA256 keys (`encKey` for AES-256-GCM TOTP secrets; `recoveryMacKey` for HMAC-SHA256 recovery code hashes) from `MFA_ENCRYPTION_KEY` (or `PORTAL_SESSION_SECRET` fallback).
+   - **Rotation Warning:** Rotating `MFA_ENCRYPTION_KEY` directly without re-encrypting `totp_secret_enc` makes existing encrypted TOTP secrets unreadable and invalidates stored recovery-code HMACs. Planned key rotation must either re-encrypt active rows offline under the new key or force `mfa_reset` + re-enrollment.
+2. **Recovery-Code Invalidation During MFA Reset:**
+   - Both self-disable (`/api/portal/mfa/disable`) and admin reset (`/api/portal/admin/accounts/:id/mfa/reset`) call `disablePortalAccountMfa()`, atomically setting `totp_enabled = false`, `totp_secret_enc = NULL`, `totp_last_step = -1`, `mfa_recovery_hashes_json = '[]'`, and `mfa_pending_secret_enc = NULL`, so **all prior recovery codes are permanently invalidated**.
+3. **MFA Reset Authorization & Audit Logging:**
+   - Only authenticated `admin` accounts may call `POST /api/portal/admin/accounts/:id/mfa/reset`, and targets are restricted to non-`admin`, non-self managed `staff`/`doctor` accounts.
+   - Reset executes inside a transaction that revokes all active sessions for the target account (`revokeAllPortalSessionsForAccount`) and appends an immutable `mfa_reset` row to `portal_account_audit_log`.
+4. **Staff / Doctor MFA Enrollment Policy:**
+   - Staff and doctor accounts use opt-in self-service enrollment (`/api/portal/mfa/setup` -> `/api/portal/mfa/confirm`) once signed in; once enabled, the two-step `kdc_portal_mfa_challenge` cookie flow is strictly enforced on every login.
+5. **Mandatory MFA Enforcement for Privileged Accounts (`admin`):**
+   - `admin` accounts have full self-service TOTP enrollment/disable UI in `AdminDashboardPage.tsx`. Because bootstrap admin credentials come from environment variables without interactive first-login onboarding, MFA starts disabled on fresh bootstrap and **must be enrolled immediately after first production admin sign-in** (future policy flag `ADMIN_MFA_REQUIRED=true` can block un-enrolled admin actions after initial setup).
+
+---
+
+## 3. Phase 5 Email Security & Remaining Items
+
+1. **Patient Confirmation & Cancellation Emails — Implemented (Synthetic/Test Verified):**
+   - `server/emailNotifications.ts` wired into `POST /api/appointments` (booking confirmation) and `POST /slip/:code/cancel` (cancellation only when transitioning `confirmed -> cancelled`).
+   - `.local` sender fallback removed in `IS_PRODUCTION`; `validateProductionEmailConfig` fails startup if `RESEND_API_KEY` is set without a valid non-`.local` `CLINIC_NOTIFY_FROM_EMAIL`.
+   - `Idempotency-Key` headers + in-memory dedup registry prevent duplicate sends across retries (`5xx`/`429`/network retried, `4xx` not retried).
+   - Email bodies exclude clinical notes, treatment reasons, demographics, and `/slip/:code/cancel` direct cancel URLs.
+2. **Private GitHub Remote & Branch Protection — Deferred by Owner.**
+3. **Sentry PII Scrubbing — Pending Phase 8 Approval.**
+4. **Isolated PostgreSQL `0006` & `0007` Security Audit — Pending Phase 6 Approval.**
