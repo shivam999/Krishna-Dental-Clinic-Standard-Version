@@ -738,14 +738,15 @@ test(
       assert.equal(payDup.status, 409);
       assert.equal(JSON.parse(payDup.body).code, 'DUPLICATE_PAYMENT');
 
-      // Linked-payment appointment deletion protection (`AppointmentInUseError` -> 409)
+      // Linked-payment appointment DELETE soft-cancels the appointment while preserving the payment record
       const deleteProtected = await requestRaw({
         port,
         method: 'DELETE',
         reqPath: `/api/desk/appointments/${paidApptId}`,
         headers: { Authorization: `Bearer ${deskToken}` },
       });
-      assert.equal(deleteProtected.status, 409);
+      assert.equal(deleteProtected.status, 200);
+      assert.equal(JSON.parse(deleteProtected.body).cancelled, true);
 
       // Correction + Refund + Immutable Audit Trail + Delete Block
       const payCorrect = await requestRaw({
@@ -761,6 +762,30 @@ test(
       });
       assert.equal(payCorrect.status, 200);
       assert.equal(JSON.parse(payCorrect.body).payment.paymentMode, 'Card');
+
+      // Staff refunds are denied by default (403) until explicitly granted
+      const payRefundDenied = await requestRaw({
+        port,
+        method: 'POST',
+        reqPath: `/api/portal/payments/${createdPay.payment.id}/refund`,
+        headers: { Authorization: `Bearer ${staffToken}` },
+        body: { refundAmount: 500, reason: 'Default staff refund must be denied' },
+      });
+      assert.equal(payRefundDenied.status, 403);
+      assert.equal(JSON.parse(payRefundDenied.body).code, 'PAYMENT_REFUND_FORBIDDEN');
+
+      const { createDatabaseRuntime } = await import('../server/db/index.ts');
+      const permRuntime = createDatabaseRuntime({
+        env: { ...process.env, DATABASE_PROVIDER: 'postgres', DATABASE_URL: liveTestDbUrl },
+      });
+      try {
+        await permRuntime.init();
+        await permRuntime.portals.updatePortalAccountPermissions('acct-env-staff', {
+          canRefundPayments: true,
+        });
+      } finally {
+        await permRuntime.close(2000);
+      }
 
       const payRefund = await requestRaw({
         port,

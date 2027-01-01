@@ -1226,7 +1226,7 @@ test(
       assert.equal(avail.status, 200);
       assert.deepEqual(avail.json.bookedSlotMinutes, [630]);
 
-      // Verify non-env migrated manual staff account authenticates purely from migrated scrypt hash
+      // Verify non-env migrated manual staff account authenticates via HttpOnly cookie (SEC-M2)
       const manualStaffLogin = await httpRequestJson({
         port: srvPort,
         method: 'POST',
@@ -1234,8 +1234,9 @@ test(
         body: { identifier: 'manual_migrated_staff', password: 'ManualMigrated#Stage6' },
       });
       assert.equal(manualStaffLogin.status, 200);
-      const staffToken = String(manualStaffLogin.json.token || '');
-      assert.ok(staffToken.length > 20);
+      assert.equal('token' in manualStaffLogin.json, false);
+      const staffCookie = String((manualStaffLogin.headers['set-cookie'] ?? [])[0] || '').split(';')[0];
+      assert.match(staffCookie, /^kdc_portal_session=/);
 
       const doctorLogin = await httpRequestJson({
         port: srvPort,
@@ -1244,15 +1245,16 @@ test(
         body: { identifier: 'dr_saravan_reh', password: 'DoctorPassword#Stage6' },
       });
       assert.equal(doctorLogin.status, 200);
-      const doctorToken = String(doctorLogin.json.token || '');
-      assert.ok(doctorToken.length > 20);
+      assert.equal('token' in doctorLogin.json, false);
+      const doctorCookie = String((doctorLogin.headers['set-cookie'] ?? [])[0] || '').split(';')[0];
+      assert.match(doctorCookie, /^kdc_portal_session=/);
 
       // Verify payments ledger, summary & audit log via HTTP
       const payList = await httpRequestJson({
         port: srvPort,
         method: 'GET',
         reqPath: '/api/portal/payments',
-        headers: { Authorization: `Bearer ${staffToken}` },
+        headers: { Cookie: staffCookie },
       });
       assert.equal(payList.status, 200);
       const paymentsArr = payList.json.payments as Array<Record<string, unknown>>;
@@ -1267,7 +1269,7 @@ test(
         port: srvPort,
         method: 'GET',
         reqPath: `/api/portal/payments/${encodeURIComponent(String(refundedPay.id))}/audit`,
-        headers: { Authorization: `Bearer ${staffToken}` },
+        headers: { Cookie: staffCookie },
       });
       assert.equal(auditRes.status, 200);
       const auditEntries = auditRes.json.audit as Array<Record<string, unknown>>;
@@ -1278,7 +1280,7 @@ test(
         port: srvPort,
         method: 'GET',
         reqPath: '/api/portal/doctor/clinical-records?date=2026-12-21',
-        headers: { Authorization: `Bearer ${doctorToken}` },
+        headers: { Cookie: doctorCookie },
       });
       assert.equal(clinRes.status, 200);
       const records = clinRes.json.records as Array<Record<string, unknown>>;

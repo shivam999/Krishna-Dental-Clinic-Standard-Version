@@ -58,9 +58,24 @@ ALTER TABLE public.appointment_audit_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.clinical_record_audit_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.portal_account_audit_log ENABLE ROW LEVEL SECURITY;
 
-REVOKE ALL ON public.appointment_audit_log FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON public.clinical_record_audit_log FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON public.portal_account_audit_log FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.appointment_audit_log FROM PUBLIC;
+REVOKE ALL ON public.clinical_record_audit_log FROM PUBLIC;
+REVOKE ALL ON public.portal_account_audit_log FROM PUBLIC;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    REVOKE ALL ON public.appointment_audit_log FROM anon;
+    REVOKE ALL ON public.clinical_record_audit_log FROM anon;
+    REVOKE ALL ON public.portal_account_audit_log FROM anon;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    REVOKE ALL ON public.appointment_audit_log FROM authenticated;
+    REVOKE ALL ON public.clinical_record_audit_log FROM authenticated;
+    REVOKE ALL ON public.portal_account_audit_log FROM authenticated;
+  END IF;
+END
+$$;
 GRANT SELECT, INSERT ON public.appointment_audit_log TO kdc_app;
 GRANT SELECT, INSERT ON public.clinical_record_audit_log TO kdc_app;
 GRANT SELECT, INSERT ON public.portal_account_audit_log TO kdc_app;

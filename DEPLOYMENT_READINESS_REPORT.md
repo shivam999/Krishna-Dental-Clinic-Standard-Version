@@ -12,7 +12,7 @@
 | **Source Control & CI** | Private GitHub Repository + Actions + Secret Scanning | **NOT READY** — local `.git` has 0 commits, no remote, ownership mismatch (`CodexSandboxOnline` vs `sivas`) |
 | **App Runtime** | **Render Starter (Singapore)**, Node `>=22.13`, Express + built `dist/` | **CODE READY / NOT PROVISIONED** — `/healthz` + `SIGTERM` drain implemented; `PUBLIC_APP_URL` must match build & runtime |
 | **Domain & Edge** | **`.in` domain** + **Cloudflare** (DNS, Full Strict SSL, CDN, WAF; bypass `/api/*`, `/slip/*`, `/desk*`, `/staff*`, `/doctor*`, `/portals*`) | **NOT PROVISIONED** — domain not yet purchased/delegated |
-| **Database** | **Supabase Pro (Mumbai `ap-south-1`)**, `kdc_app` `NOBYPASSRLS`, RLS, `0001`–`0006` | **SCHEMA READY / NOT PROVISIONED** — `0006` not yet validated on live PG |
+| **Database** | **Supabase Pro (Mumbai `ap-south-1`)**, `kdc_app` `NOBYPASSRLS`, RLS, `0001`–`0007` | **SCHEMA & PG18 VERIFIED / NOT PROVISIONED** — `0001`–`0007` & all live PG tests pass (`102/102`, `0` skips) on disposable PG18 |
 | **Rate Limiting & Leases** | **Upstash Redis (Mumbai `ap-south-1`)**, TLS + `RATE_LIMIT_FAIL_CLOSED=true` | **CLIENT READY / NOT PROVISIONED** — `RespRedisClient` verified; live endpoint pending |
 | **Email** | **Resend** (verified `.in` DNS: SPF, DKIM, DMARC) | **PARTIAL** — `server/emailNotifications.ts` not yet wired into `server.ts`; `.local` fallback still present |
 | **Error Monitoring** | **Sentry** with strict PII scrubbing (`beforeSend` / `beforeBreadcrumb`) | **NOT IMPLEMENTED** — pending Phase 8 |

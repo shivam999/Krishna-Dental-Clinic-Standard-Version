@@ -20,13 +20,13 @@
 
 | File | Scope | Live PG Status |
 | --- | --- | --- |
-| `0001_initial_schema.sql` | Core `appointments`, `booking_ip_daily_quotas`, `desk_sessions`, `clinic_desk_config`, `idx_appointments_active_slot` | Tested via mocks; pending isolated PG run |
-| `0002_rls_and_role.sql` | Least-privilege `kdc_app` (`NOBYPASSRLS`) + default-deny RLS policies | Tested via mocks; pending isolated PG run |
-| `0003_portals_and_payments.sql` | `portal_accounts`, `portal_sessions`, `clinical_records`, `payments`, `payment_audit_log` | Tested via mocks; pending isolated PG run |
-| `0004_phase0_clinical_retention_fk.sql` | `ON DELETE RESTRICT` on `clinical_records.appointment_id` | Tested via mocks; pending isolated PG run |
-| `0005_optional_patient_email.sql` | Additive `appointments.patient_email TEXT` | Tested via mocks; pending isolated PG run |
-| `0006_audit_retention_and_staff_refund_policy.sql` | Adds `'admin'` role, `appointment_audit_log`, `clinical_record_audit_log`, `portal_account_audit_log`, `clinic_schema_migrations`, one-time staff `canRefundPayments: false` | **New (Dec 30)** — SQLite parity & unit tests pass; **isolated PostgreSQL execution pending (Phase 6)** |
-| `0007_totp_mfa.sql` | Adds `totp_enabled`, `totp_secret_enc`, `totp_last_step`, `mfa_recovery_hashes_json`, `mfa_pending_secret_enc` on `portal_accounts` + MFA audit actions on `portal_account_audit_log` | **New (Phase 4)** — SQLite auto-upgrade & `pgSchemaVerify` parity pass; **isolated PostgreSQL execution pending (Phase 6)** |
+| `0001_initial_schema.sql` | Core `appointments`, `booking_ip_daily_quotas`, `desk_sessions`, `clinic_desk_config`, `idx_appointments_active_slot` | **VERIFIED** on isolated PG18 (`127.0.0.1:55433`) |
+| `0002_rls_and_role.sql` | Least-privilege `kdc_app` (`NOBYPASSRLS`) + default-deny RLS policies | **VERIFIED** on isolated PG18 (`127.0.0.1:55433`) |
+| `0003_portals_and_payments.sql` | `portal_accounts`, `portal_sessions`, `clinical_records`, `payments`, `payment_audit_log` | **VERIFIED** on isolated PG18 (`127.0.0.1:55433`) |
+| `0004_phase0_clinical_retention_fk.sql` | `ON DELETE RESTRICT` on `clinical_records.appointment_id` | **VERIFIED** on isolated PG18 (`127.0.0.1:55433`) |
+| `0005_optional_patient_email.sql` | Additive `appointments.patient_email TEXT` | **VERIFIED** on isolated PG18 (`127.0.0.1:55433`) |
+| `0006_audit_retention_and_staff_refund_policy.sql` | Adds `'admin'` role, 3 audit tables, `clinic_schema_migrations`, one-time staff `canRefundPayments: false` *(fixed missing-`anon`/`authenticated` role check)* | **VERIFIED** fresh + idempotent + `0001–0005 -> 0006` upgrade on PG18 (`55433`) |
+| `0007_totp_mfa.sql` | Adds `totp_enabled`, `totp_secret_enc`, `totp_last_step`, `mfa_recovery_hashes_json`, `mfa_pending_secret_enc` on `portal_accounts` + MFA audit actions | **VERIFIED** fresh + idempotent + upgrade on PG18 (`55433`) |
 
 ---
 
