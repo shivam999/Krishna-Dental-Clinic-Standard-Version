@@ -18,6 +18,7 @@ export interface PortalAccount {
   email?: string;
   displayName: string;
   permissions: PortalPermissions;
+  mfaEnabled?: boolean;
 }
 
 export interface AppointmentAuditEntry {
@@ -32,12 +33,23 @@ export interface AppointmentAuditEntry {
   createdAt: string;
 }
 
+export type PortalAccountAuditAction =
+  | 'created'
+  | 'permissions_updated'
+  | 'deactivated'
+  | 'mfa_setup_started'
+  | 'mfa_enabled'
+  | 'mfa_disabled'
+  | 'mfa_recovery_used'
+  | 'mfa_reset'
+  | 'mfa_failed';
+
 export interface PortalAccountAuditEntry {
   id: string;
   actorAccountId: string;
   actorName: string;
   targetAccountId: string;
-  action: 'created' | 'permissions_updated' | 'deactivated';
+  action: PortalAccountAuditAction;
   createdAt: string;
 }
 
@@ -258,7 +270,10 @@ export async function loginPortalRole(
   role: PortalRole,
   identifier: string,
   password: string,
-): Promise<{ account: PortalAccount; role: PortalRole; expiresAt: number }> {
+): Promise<
+  | { mfaRequired: true; role: PortalRole; expiresAt: number }
+  | { mfaRequired?: false; account: PortalAccount; role: PortalRole; expiresAt: number }
+> {
   const res = await fetch(`/api/portal/${role}/login`, {
     method: 'POST',
     credentials: 'same-origin',
@@ -266,6 +281,61 @@ export async function loginPortalRole(
     body: JSON.stringify({ identifier, password }),
   });
   return parsePortalResponse(res, 'Sign-in failed.');
+}
+
+export async function verifyPortalMfa(
+  code: string,
+): Promise<{ account: PortalAccount; role: PortalRole; expiresAt: number }> {
+  const res = await fetch('/api/portal/mfa/verify', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  });
+  return parsePortalResponse(res, 'MFA verification failed.');
+}
+
+export async function setupPortalMfa(): Promise<{ secretBase32: string; otpauthUri: string }> {
+  const res = await fetch('/api/portal/mfa/setup', {
+    method: 'POST',
+    credentials: 'same-origin',
+  });
+  return parsePortalResponse(res, 'Unable to initialize authenticator setup.');
+}
+
+export async function confirmPortalMfa(
+  code: string,
+): Promise<{ mfaEnabled: boolean; account: PortalAccount; recoveryCodes: string[] }> {
+  const res = await fetch('/api/portal/mfa/confirm', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  });
+  return parsePortalResponse(res, 'Unable to verify authenticator code.');
+}
+
+export async function disablePortalMfa(
+  currentPassword: string,
+  code: string,
+): Promise<{ mfaEnabled: boolean; account: PortalAccount }> {
+  const res = await fetch('/api/portal/mfa/disable', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ currentPassword, code }),
+  });
+  return parsePortalResponse(res, 'Unable to disable MFA.');
+}
+
+export async function resetAdminAccountMfa(
+  accountId: string,
+): Promise<{ ok: boolean; account: PortalAccount }> {
+  const res = await fetch(`/api/portal/admin/accounts/${encodeURIComponent(accountId)}/mfa/reset`, {
+    method: 'POST',
+    credentials: 'same-origin',
+  });
+  return parsePortalResponse(res, 'Unable to reset MFA.');
 }
 
 export async function setupDevPortalAccount(input: {

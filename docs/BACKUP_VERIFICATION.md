@@ -1,20 +1,32 @@
-# BACKUP_VERIFICATION.md — Off-Host Encrypted Database Backup Plan & Evidence
+# BACKUP_VERIFICATION.md — Out-of-Repo & Off-Host Database Backup Strategy
 
-**Verified:** 2026-12-31 (Phase 1 / Phase 2 Gate)  
+**Verified:** 2026-12-31 (Updated 2027-01-01)  
 **Source Database (Untouched):** `c:\Users\sivas\Documents\Workspace-AntiGravity-IDE\data\clinic-bookings.sqlite`  
 **Source SHA-256 (Pre & Post Verification):** `BEFB7194C18D6F265BD3C90FA2C53222F8BE4457003F6F6FFA9C93EFA006811A`
 
 ---
 
-## 1. Backup Location, Encryption & Retention Policy
+## 1. Current Backup Status (Same-Host / Out-of-Repo)
 
-- **Off-Repository Backup Path:** `C:\Users\sivas\Backups\KrishnaDentalClinic\20261231\clinic-bookings-20261231.zip.enc` (`8,363` bytes)
+> [!IMPORTANT]
+> The current `C:\Users\sivas\Backups\KrishnaDentalClinic\20261231\` backup resides **outside the Git repository** on the local `C:` drive, **not on a separate physical device or off-host location**. A local `C:` drive failure or ransomware event would still affect both `data/` and `C:\Users\sivas\Backups\`. True off-host replication is required before production launch.
+
+- **Out-of-Repo Same-Host Path:** `C:\Users\sivas\Backups\KrishnaDentalClinic\20261231\clinic-bookings-20261231.zip.enc` (`8,363` bytes)
   - **Encrypted Archive SHA-256:** `EF86A9D362249ABC6658CE8B07A6C018CF4A0B9652FE6B0A1C61CB44A85EC4A3`
 - **Encryption Standard:** **AES-256-GCM** (random 256-bit key, 96-bit IV, 128-bit auth tag).
 - **Key Protection:** Random 32-byte key wrapped with **Windows DPAPI (`DataProtectionScope.CurrentUser`)** at `C:\Users\sivas\Backups\KrishnaDentalClinic\20261231\clinic-bookings-20261231.key.dpapi` (stored strictly outside any Git repository).
-- **Recommended Off-Host & Retention Policy:**
-  - Keep **daily encrypted snapshots for 7 days**, **weekly snapshots for 4 weeks**, and **pre-migration/pre-cutover snapshots for 90 days**.
-  - Replicate the `.zip.enc` file (separate from the `.key.dpapi` or passphrase) to clinic-owned encrypted cloud storage (e.g., private clinic Google Drive / OneDrive vault with 2FA) for true off-device disaster recovery.
+
+---
+
+## 2. Required True Off-Host Backup Strategy (Separate Device / Encrypted Cloud)
+
+1. **Separate Physical Device (Immediate Clinic Control):**
+   - Copy `clinic-bookings-YYYYMMDD.zip.enc` weekly (and before any migration) onto an **encrypted USB drive / BitLocker external SSD** kept offline in clinic custody.
+   - Store the recovery passphrase/key separately (e.g., clinic password manager) because **DPAPI keys are tied to this Windows user/machine** and cannot decrypt on another machine without exporting a passphrase-wrapped backup.
+2. **Encrypted Cloud Vault (Pre-Launch Production Target):**
+   - Replicate encrypted `.zip.enc` (and future production `pg_dump --format=custom` AES-256 encrypted archives) to a **clinic-owned private cloud bucket or 2FA-protected drive** (e.g., Cloudflare R2 / AWS S3 `ap-south-1` with SSE + client-side encryption, or private clinic Drive) separate from Render & Supabase.
+3. **Retention Policy:**
+   - **Daily snapshots:** 7 days · **Weekly snapshots:** 4 weeks · **Pre-migration / cutover snapshots:** 90 days.
 
 ---
 

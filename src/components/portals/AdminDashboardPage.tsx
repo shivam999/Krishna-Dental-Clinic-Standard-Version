@@ -2,16 +2,19 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { AlertCircle, ClipboardList, LogOut, Plus, RefreshCw, ShieldCheck, UserRoundCog } from 'lucide-react';
 import type { PageRoute } from '../../data/clinic';
 import {
+  confirmPortalMfa,
   createAdminManagedAccount,
+  disablePortalMfa,
   fetchAdminAccounts,
   fetchAdminAppointmentAudit,
   getPortalAuthStatus,
   logoutPortal,
+  resetAdminAccountMfa,
   setAdminManagedAccountActive,
+  setupPortalMfa,
   updateAdminManagedAccountPermissions,
   type AppointmentAuditEntry,
   type PortalAccount,
-  type PortalPermissions,
 } from '../../utils/portalApi';
 
 interface AdminDashboardPageProps {
@@ -38,6 +41,13 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
+  const [currentAccount, setCurrentAccount] = useState<PortalAccount | null>(null);
+  const [mfaSetupSecret, setMfaSetupSecret] = useState<string | null>(null);
+  const [mfaSetupUri, setMfaSetupUri] = useState<string | null>(null);
+  const [mfaConfirmCode, setMfaConfirmCode] = useState('');
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [disableMfaPassword, setDisableMfaPassword] = useState('');
+  const [disableMfaCode, setDisableMfaCode] = useState('');
 
   const refresh = useCallback(async () => {
     setError('');
@@ -48,6 +58,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
         onNavigate('admin-login');
         return;
       }
+      setCurrentAccount(auth.account);
       const [accountResult, auditResult] = await Promise.all([
         fetchAdminAccounts(),
         fetchAdminAppointmentAudit(),
@@ -111,6 +122,70 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to deactivate account.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleStartMfa = async () => {
+    setError('');
+    setSaving(true);
+    try {
+      const res = await setupPortalMfa();
+      setMfaSetupSecret(res.secretBase32);
+      setMfaSetupUri(res.otpauthUri);
+      setRecoveryCodes(null);
+      setMfaConfirmCode('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to start MFA setup.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmMfa = async (event: FormEvent) => {
+    event.preventDefault();
+    setError('');
+    setSaving(true);
+    try {
+      const res = await confirmPortalMfa(mfaConfirmCode.trim());
+      setRecoveryCodes(res.recoveryCodes);
+      setMfaSetupSecret(null);
+      setMfaSetupUri(null);
+      setMfaConfirmCode('');
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to confirm MFA code.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDisableMfa = async (event: FormEvent) => {
+    event.preventDefault();
+    setError('');
+    setSaving(true);
+    try {
+      await disablePortalMfa(disableMfaPassword, disableMfaCode.trim());
+      setDisableMfaPassword('');
+      setDisableMfaCode('');
+      setRecoveryCodes(null);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to disable MFA.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleResetAccountMfa = async (account: PortalAccount) => {
+    setError('');
+    setSaving(true);
+    try {
+      await resetAdminAccountMfa(account.id);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reset account MFA.');
     } finally {
       setSaving(false);
     }
@@ -200,9 +275,14 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                         <h3 className="font-semibold text-on-surface">{account.displayName}</h3>
                         <p className="text-xs text-on-surface-variant">{account.username} · <span className="capitalize">{account.role}</span>{account.email ? ' · ' + account.email : ''}</p>
                       </div>
-                      {account.role !== 'admin' && !account.id.startsWith('acct-env-') && (
-                        <button type="button" disabled={saving} onClick={() => void deactivate(account)} className="min-h-10 rounded-full border border-error/40 px-3 text-xs font-semibold text-error hover:bg-error-container disabled:opacity-50">Deactivate</button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {account.role !== 'admin' && account.mfaEnabled && (
+                          <button type="button" disabled={saving} onClick={() => void handleResetAccountMfa(account)} className="min-h-10 rounded-full border border-outline px-3 text-xs font-semibold text-on-surface hover:bg-surface-container disabled:opacity-50">Reset MFA</button>
+                        )}
+                        {account.role !== 'admin' && !account.id.startsWith('acct-env-') && (
+                          <button type="button" disabled={saving} onClick={() => void deactivate(account)} className="min-h-10 rounded-full border border-error/40 px-3 text-xs font-semibold text-error hover:bg-error-container disabled:opacity-50">Deactivate</button>
+                        )}
+                      </div>
                     </div>
                     {account.role !== 'admin' && (
                       <div className="mt-3 grid gap-2 sm:grid-cols-2">
@@ -220,6 +300,59 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
               </div>
             )}
           </section>
+        </section>
+
+        <section className="rounded-[20px] border border-border-panel bg-surface-container-lowest p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-5 w-5 text-primary" aria-hidden="true" />
+              <h2 className="font-serif text-xl text-on-surface">Two-Factor Authentication (TOTP MFA)</h2>
+            </div>
+            <span className="font-mono text-xs uppercase tracking-wider text-on-surface-variant">
+              Status: {currentAccount?.mfaEnabled ? 'Enabled' : 'Not enabled'}
+            </span>
+          </div>
+
+          {!currentAccount?.mfaEnabled && !mfaSetupSecret && (
+            <button type="button" disabled={saving} onClick={() => void handleStartMfa()} className="min-h-11 rounded-full bg-primary px-5 text-sm font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-60">
+              Set up Authenticator App (TOTP)
+            </button>
+          )}
+
+          {mfaSetupSecret && (
+            <form onSubmit={(event) => void handleConfirmMfa(event)} className="space-y-3 rounded-xl border border-outline-variant p-4">
+              <p className="text-sm text-on-surface-variant">Add this secret key to Google Authenticator, Microsoft Authenticator, or 1Password, then enter a 6-digit code to activate:</p>
+              <p className="font-mono text-xs break-all rounded-lg bg-surface-container px-3 py-2 text-on-surface">{mfaSetupSecret}</p>
+              {mfaSetupUri && <p className="font-mono text-[11px] break-all text-on-surface-variant">{mfaSetupUri}</p>}
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="block text-sm text-on-surface-variant">Verification code
+                  <input required value={mfaConfirmCode} onChange={(e) => setMfaConfirmCode(e.target.value)} placeholder="123456" className="mt-1 min-h-11 w-48 rounded-xl border border-outline bg-surface px-3 font-mono text-on-surface" />
+                </label>
+                <button type="submit" disabled={saving} className="min-h-11 rounded-full bg-primary px-5 text-sm font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-60">Confirm &amp; Enable MFA</button>
+              </div>
+            </form>
+          )}
+
+          {recoveryCodes && (
+            <div className="rounded-xl border border-status-confirmed-border bg-status-confirmed-bg p-4 space-y-2">
+              <p className="text-sm font-semibold text-status-confirmed-text">Save these single-use recovery codes offline (shown once):</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-xs text-on-surface">
+                {recoveryCodes.map((code) => <span key={code} className="rounded bg-surface px-2.5 py-1.5 border border-outline-variant">{code}</span>)}
+              </div>
+            </div>
+          )}
+
+          {currentAccount?.mfaEnabled && (
+            <form onSubmit={(event) => void handleDisableMfa(event)} className="grid gap-3 sm:grid-cols-3 items-end rounded-xl border border-outline-variant p-4">
+              <label className="block text-xs text-on-surface-variant">Current password (required)
+                <input required type="password" value={disableMfaPassword} onChange={(e) => setDisableMfaPassword(e.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-outline bg-surface px-3 text-on-surface" />
+              </label>
+              <label className="block text-xs text-on-surface-variant">6-digit code or recovery code
+                <input required value={disableMfaCode} onChange={(e) => setDisableMfaCode(e.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-outline bg-surface px-3 font-mono text-on-surface" />
+              </label>
+              <button type="submit" disabled={saving} className="min-h-11 rounded-full border border-error/40 px-4 text-xs font-semibold text-error hover:bg-error-container disabled:opacity-60">Disable MFA</button>
+            </form>
+          )}
         </section>
 
         <section className="rounded-[20px] border border-border-panel bg-surface-container-lowest p-5 sm:p-6">

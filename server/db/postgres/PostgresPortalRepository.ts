@@ -38,6 +38,7 @@ import type {
   ClaimLocalDevPortalAccountResult,
   ClinicalRecord,
   ConfiguredPortalAccountSeed,
+  PortalAccountMfaState,
   PortalAccountPublic,
   PortalAuthResult,
   PortalPermissions,
@@ -65,6 +66,11 @@ interface PgPortalAccountRow extends PgQueryResultRow {
   password_hash: string;
   permissions_json: string;
   active: boolean;
+  totp_enabled?: boolean;
+  totp_secret_enc?: string | null;
+  totp_last_step?: number | string;
+  mfa_recovery_hashes_json?: string;
+  mfa_pending_secret_enc?: string | null;
   created_at: Date | string;
   updated_at: Date | string;
 }
@@ -217,6 +223,7 @@ function mapAccountRow(
     email: row.email || undefined,
     displayName: row.display_name,
     permissions: parsePermissions(role, row.permissions_json, env),
+    mfaEnabled: Boolean(row.totp_enabled),
   };
 }
 
@@ -672,6 +679,201 @@ export class PostgresPortalRepository implements PortalRepository {
         }
         return mapAccountRow(rows[0], this.env);
       });
+    } catch (err) {
+      mapPostgresError(err);
+    }
+  }
+
+  async getPortalAccountMfaState(
+    accountId: string,
+    tx?: TransactionContext,
+  ): Promise<PortalAccountMfaState | null> {
+    try {
+      const rows = await executePgQuery<PgPortalAccountRow>(
+        this.getExecutor(tx),
+        `SELECT id, role, username, display_name, totp_enabled, totp_secret_enc,
+                totp_last_step, mfa_recovery_hashes_json, mfa_pending_secret_enc
+         FROM public.portal_accounts
+         WHERE id = $1 AND active = TRUE`,
+        [accountId],
+      );
+      const row = rows[0];
+      if (!row) return null;
+
+      let recoveryHashes: string[] = [];
+      try {
+        const parsed = JSON.parse(row.mfa_recovery_hashes_json || '[]') as unknown;
+        if (Array.isArray(parsed)) {
+          recoveryHashes = parsed.filter((v): v is string => typeof v === 'string');
+        }
+      } catch {
+        recoveryHashes = [];
+      }
+
+      const role: PortalRole = row.role === 'doctor' || row.role === 'admin' ? row.role : 'staff';
+      const rawStep = row.totp_last_step;
+      const totpLastStep =
+        typeof rawStep === 'number'
+          ? rawStep
+          : typeof rawStep === 'string' && /^-?\d+$/.test(rawStep)
+            ? Number(rawStep)
+            : -1;
+
+      return {
+        accountId: row.id,
+        role,
+        username: row.username,
+        displayName: row.display_name,
+        mfaEnabled: Boolean(row.totp_enabled),
+        totpSecretEnc: row.totp_secret_enc ?? null,
+        totpLastStep,
+        recoveryHashes,
+        pendingSecretEnc: row.mfa_pending_secret_enc ?? null,
+      };
+    } catch (err) {
+      mapPostgresError(err);
+    }
+  }
+
+  async verifyPortalAccountPassword(
+    accountId: string,
+    password: string,
+    tx?: TransactionContext,
+  ): Promise<boolean> {
+    try {
+      if (!password) return false;
+      const rows = await executePgQuery<PgPortalAccountRow>(
+        this.getExecutor(tx),
+        'SELECT password_hash FROM public.portal_accounts WHERE id = $1 AND active = TRUE',
+        [accountId],
+      );
+      return Boolean(rows[0]?.password_hash && verifyScryptPasscodeHash(password, rows[0].password_hash));
+    } catch (err) {
+      mapPostgresError(err);
+    }
+  }
+
+  async setPendingMfaSecret(
+    accountId: string,
+    pendingSecretEnc: string | null,
+    tx?: TransactionContext,
+  ): Promise<boolean> {
+    try {
+      const rows = await executePgQuery<PgPortalAccountRow>(
+        this.getExecutor(tx),
+        `UPDATE public.portal_accounts
+         SET mfa_pending_secret_enc = $1, updated_at = NOW()
+         WHERE id = $2 AND active = TRUE
+         RETURNING id`,
+        [pendingSecretEnc, accountId],
+      );
+      return rows.length > 0;
+    } catch (err) {
+      mapPostgresError(err);
+    }
+  }
+
+  async enablePortalAccountMfa(
+    accountId: string,
+    totpSecretEnc: string,
+    recoveryHashesJson: string,
+    tx?: TransactionContext,
+  ): Promise<PortalAccountPublic | null> {
+    try {
+      const rows = await executePgQuery<PgPortalAccountRow>(
+        this.getExecutor(tx),
+        `UPDATE public.portal_accounts
+         SET totp_enabled = TRUE,
+             totp_secret_enc = $1,
+             totp_last_step = -1,
+             mfa_recovery_hashes_json = $2,
+             mfa_pending_secret_enc = NULL,
+             updated_at = NOW()
+         WHERE id = $3 AND active = TRUE
+         RETURNING *`,
+        [totpSecretEnc, recoveryHashesJson, accountId],
+      );
+      return rows[0] ? mapAccountRow(rows[0], this.env) : null;
+    } catch (err) {
+      mapPostgresError(err);
+    }
+  }
+
+  async updatePortalAccountTotpLastStep(
+    accountId: string,
+    lastStep: number,
+    tx?: TransactionContext,
+  ): Promise<void> {
+    try {
+      await executePgQuery(
+        this.getExecutor(tx),
+        'UPDATE public.portal_accounts SET totp_last_step = $1, updated_at = NOW() WHERE id = $2',
+        [lastStep, accountId],
+      );
+    } catch (err) {
+      mapPostgresError(err);
+    }
+  }
+
+  async consumePortalAccountRecoveryCode(
+    accountId: string,
+    remainingHashesJson: string,
+    tx?: TransactionContext,
+  ): Promise<void> {
+    try {
+      await executePgQuery(
+        this.getExecutor(tx),
+        'UPDATE public.portal_accounts SET mfa_recovery_hashes_json = $1, updated_at = NOW() WHERE id = $2',
+        [remainingHashesJson, accountId],
+      );
+    } catch (err) {
+      mapPostgresError(err);
+    }
+  }
+
+  async disablePortalAccountMfa(
+    accountId: string,
+    tx?: TransactionContext,
+  ): Promise<PortalAccountPublic | null> {
+    try {
+      const rows = await executePgQuery<PgPortalAccountRow>(
+        this.getExecutor(tx),
+        `UPDATE public.portal_accounts
+         SET totp_enabled = FALSE,
+             totp_secret_enc = NULL,
+             totp_last_step = -1,
+             mfa_recovery_hashes_json = '[]',
+             mfa_pending_secret_enc = NULL,
+             updated_at = NOW()
+         WHERE id = $1 AND active = TRUE
+         RETURNING *`,
+        [accountId],
+      );
+      return rows[0] ? mapAccountRow(rows[0], this.env) : null;
+    } catch (err) {
+      mapPostgresError(err);
+    }
+  }
+
+  async revokeAllPortalSessionsForAccount(
+    accountId: string,
+    exceptSessionIdHash?: string,
+    tx?: TransactionContext,
+  ): Promise<void> {
+    try {
+      if (exceptSessionIdHash) {
+        await executePgQuery(
+          this.getExecutor(tx),
+          'DELETE FROM public.portal_sessions WHERE account_id = $1 AND session_id_hash <> $2',
+          [accountId, exceptSessionIdHash],
+        );
+      } else {
+        await executePgQuery(
+          this.getExecutor(tx),
+          'DELETE FROM public.portal_sessions WHERE account_id = $1',
+          [accountId],
+        );
+      }
     } catch (err) {
       mapPostgresError(err);
     }

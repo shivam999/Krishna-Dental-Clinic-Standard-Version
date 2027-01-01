@@ -17,6 +17,19 @@ export interface PortalAccountPublic {
   email?: string;
   displayName: string;
   permissions: PortalPermissions;
+  mfaEnabled?: boolean;
+}
+
+export interface PortalAccountMfaState {
+  accountId: string;
+  role: PortalRole;
+  username: string;
+  displayName: string;
+  mfaEnabled: boolean;
+  totpSecretEnc: string | null;
+  totpLastStep: number;
+  recoveryHashes: string[];
+  pendingSecretEnc: string | null;
 }
 
 export interface ConfiguredPortalAccountSeed {
@@ -98,11 +111,22 @@ export interface ManagedPortalAccountInput {
   permissions: PortalPermissions;
 }
 
+export type PortalAccountAuditAction =
+  | 'created'
+  | 'permissions_updated'
+  | 'deactivated'
+  | 'mfa_setup_started'
+  | 'mfa_enabled'
+  | 'mfa_disabled'
+  | 'mfa_recovery_used'
+  | 'mfa_reset'
+  | 'mfa_failed';
+
 export interface PortalAccountAuditEntry {
   id: string;
   actorAccountId: string;
   actorName: string;
   targetAccountId: string;
-  action: 'created' | 'permissions_updated' | 'deactivated';
+  action: PortalAccountAuditAction;
   createdAt: string;
 }

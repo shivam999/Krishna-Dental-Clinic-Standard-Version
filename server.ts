@@ -41,6 +41,17 @@ import {
   type StoredAppointment,
 } from './server/db/index.ts';
 import {
+  buildOtpAuthUri,
+  decryptTotpSecret,
+  deriveMfaKeyMaterial,
+  encryptTotpSecret,
+  generateRecoveryCodes,
+  generateTotpSecretBase32,
+  hashRecoveryCode,
+  verifyAndConsumeRecoveryCode,
+  verifyTotpCode,
+} from './server/totpMfa.ts';
+import {
   createCentralizedErrorHandler,
   formatSanitizedStartupError,
 } from './server/securityLogging.ts';
@@ -1257,6 +1268,108 @@ function requireDeskAuth(runtime: DatabaseRuntime) {
 // --- Staff & Doctor Portal Session & RBAC Helpers ---
 const PORTAL_SESSION_COOKIE_NAME = 'kdc_portal_session';
 const PORTAL_SESSION_COOKIE_PATH = '/api/portal';
+const PORTAL_MFA_CHALLENGE_COOKIE_NAME = 'kdc_portal_mfa_challenge';
+const PORTAL_MFA_CHALLENGE_COOKIE_PATH = '/api/portal/mfa';
+const PORTAL_MFA_CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const PORTAL_MFA_AUTH_WINDOW_MS = 15 * 60 * 1000;
+const PORTAL_MFA_MAX_ATTEMPTS = 5;
+
+function getPortalMfaKeys() {
+  const seed = process.env.MFA_ENCRYPTION_KEY?.trim() || PORTAL_SESSION_SECRET;
+  return deriveMfaKeyMaterial(seed);
+}
+
+function formatPortalMfaChallengeCookieHeader(
+  req: Request,
+  value: string,
+  maxAgeSeconds: number,
+): string {
+  const parts = [
+    `${PORTAL_MFA_CHALLENGE_COOKIE_NAME}=${encodeURIComponent(value)}`,
+    `Path=${PORTAL_MFA_CHALLENGE_COOKIE_PATH}`,
+    `Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`,
+    'HttpOnly',
+    'SameSite=Lax',
+  ];
+  if (shouldUseSecureCookie(req)) {
+    parts.push('Secure');
+  }
+  return parts.join('; ');
+}
+
+function setPortalMfaChallengeCookie(req: Request, res: Response, token: string): void {
+  res.append(
+    'Set-Cookie',
+    formatPortalMfaChallengeCookieHeader(req, token, Math.floor(PORTAL_MFA_CHALLENGE_TTL_MS / 1000)),
+  );
+}
+
+function clearPortalMfaChallengeCookie(req: Request, res: Response): void {
+  res.append('Set-Cookie', formatPortalMfaChallengeCookieHeader(req, '', 0));
+}
+
+function issuePortalMfaChallengeToken(account: PortalAccountPublic): {
+  token: string;
+  expiresAt: number;
+} {
+  const expiresAt = Date.now() + PORTAL_MFA_CHALLENGE_TTL_MS;
+  const nonce = crypto.randomBytes(16).toString('base64url');
+  const payload = Buffer.from(
+    JSON.stringify({
+      kind: 'portal_mfa',
+      accountId: account.id,
+      role: account.role,
+      nonce,
+      exp: expiresAt,
+    }),
+    'utf8',
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', PORTAL_SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return { token: `${payload}.${sig}`, expiresAt };
+}
+
+function parsePortalMfaChallengeCookie(
+  req: Request,
+): { accountId: string; role: PortalRole; exp: number } | null {
+  const raw = parseRequestCookies(req)[PORTAL_MFA_CHALLENGE_COOKIE_NAME];
+  if (!raw || !/^[A-Za-z0-9._-]+$/.test(raw)) return null;
+  const parts = raw.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, providedSig] = parts;
+  if (!payload || !providedSig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', PORTAL_SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+  const a = Buffer.from(providedSig, 'utf8');
+  const b = Buffer.from(expectedSig, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+
+  try {
+    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      kind?: string;
+      accountId?: string;
+      role?: string;
+      exp?: number;
+    };
+    if (
+      decoded.kind !== 'portal_mfa' ||
+      (decoded.role !== 'staff' && decoded.role !== 'doctor' && decoded.role !== 'admin') ||
+      typeof decoded.accountId !== 'string' ||
+      typeof decoded.exp !== 'number' ||
+      Date.now() >= decoded.exp
+    ) {
+      return null;
+    }
+    return { accountId: decoded.accountId, role: decoded.role, exp: decoded.exp };
+  } catch {
+    return null;
+  }
+}
 
 interface PortalAuthenticatedRequest extends Request {
   portalAccount?: PortalAccountPublic;
@@ -2295,18 +2408,36 @@ export async function startServer() {
       );
       if (!result.ok) {
         if (result.reason === 'WRONG_PORTAL') {
+          const actualRoleLabel =
+            result.actualRole === 'admin'
+              ? 'Admin'
+              : result.actualRole === 'doctor'
+                ? 'Doctor'
+                : 'Staff';
           const targetRoute = result.actualRole === 'admin'
             ? '/admin/login'
             : result.actualRole === 'doctor'
               ? '/doctor/login'
               : '/staff/login';
           res.status(403).json({
-            error: `These credentials belong to the ${expectedRole === 'staff' ? 'Doctor' : 'Staff'} Portal. Please sign in at ${targetRoute}.`,
+            error: `These credentials belong to the ${actualRoleLabel} Portal. Please sign in at ${targetRoute}.`,
             code: 'WRONG_PORTAL',
           });
           return;
         }
         res.status(401).json({ error: 'Invalid username/email or password.' });
+        return;
+      }
+
+      if (result.account.mfaEnabled) {
+        const challenge = issuePortalMfaChallengeToken(result.account);
+        setPortalMfaChallengeCookie(req, res, challenge.token);
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(200).json({
+          mfaRequired: true,
+          role: result.account.role,
+          expiresAt: challenge.expiresAt,
+        });
         return;
       }
 
@@ -2324,6 +2455,350 @@ export async function startServer() {
   app.post('/api/portal/staff/login', handlePortalRoleLogin('staff'));
   app.post('/api/portal/doctor/login', handlePortalRoleLogin('doctor'));
   app.post('/api/portal/admin/login', handlePortalRoleLogin('admin'));
+
+  app.post('/api/portal/mfa/verify', asyncHandler(async (req: Request, res: Response) => {
+    if (hasCrossOriginCookieCsrfRisk(req, 'cookie')) {
+      res.status(403).json({ error: 'Cross-origin MFA verification requests are not allowed.' });
+      return;
+    }
+
+    const challenge = parsePortalMfaChallengeCookie(req);
+    if (!challenge) {
+      clearPortalMfaChallengeCookie(req, res);
+      res.status(401).json({ error: 'MFA verification challenge has expired. Please sign in again.' });
+      return;
+    }
+
+    const rateKey = `portal-mfa-verify:${challenge.accountId}:${getClientIp(req)}`;
+    if (
+      !(await enforceEndpointRateLimit(
+        res,
+        rateKey,
+        PORTAL_MFA_AUTH_WINDOW_MS,
+        PORTAL_MFA_MAX_ATTEMPTS,
+        'Too many MFA verification attempts. Please wait 15 minutes before retrying.',
+      ))
+    ) {
+      return;
+    }
+
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    if (!code) {
+      res.status(400).json({ error: 'Enter your 6-digit authenticator code or a recovery code.' });
+      return;
+    }
+
+    const mfaState = await activeRuntime.portals.getPortalAccountMfaState(challenge.accountId);
+    if (!mfaState || !mfaState.mfaEnabled || !mfaState.totpSecretEnc) {
+      clearPortalMfaChallengeCookie(req, res);
+      res.status(401).json({ error: 'MFA session is no longer valid. Please sign in again.' });
+      return;
+    }
+
+    const { encKey, recoveryMacKey } = getPortalMfaKeys();
+    const secretBase32 = decryptTotpSecret(mfaState.totpSecretEnc, encKey);
+    const totpCheck = verifyTotpCode({
+      secretBase32,
+      code,
+      lastAcceptedStep: mfaState.totpLastStep,
+    });
+
+    if (totpCheck.valid) {
+      await activeRuntime.portals.updatePortalAccountTotpLastStep(
+        mfaState.accountId,
+        totpCheck.acceptedStep,
+      );
+    } else {
+      const recoveryCheck = verifyAndConsumeRecoveryCode(
+        code,
+        mfaState.recoveryHashes,
+        recoveryMacKey,
+      );
+      if (!recoveryCheck.matched) {
+        await activeRuntime.portals.appendPortalAccountAudit({
+          actorAccountId: mfaState.accountId,
+          actorName: mfaState.displayName,
+          targetAccountId: mfaState.accountId,
+          action: 'mfa_failed',
+        });
+        res.status(401).json({
+          error: totpCheck.replayed
+            ? 'This authenticator code has already been used. Wait for the next 30-second code.'
+            : 'Invalid authenticator or recovery code.',
+          code: totpCheck.replayed ? 'MFA_CODE_REPLAYED' : 'MFA_INVALID_CODE',
+        });
+        return;
+      }
+
+      await activeRuntime.withTransaction(async (tx) => {
+        await tx.portals.consumePortalAccountRecoveryCode(
+          mfaState.accountId,
+          JSON.stringify(recoveryCheck.remainingHashes),
+          tx,
+        );
+        await tx.portals.appendPortalAccountAudit(
+          {
+            actorAccountId: mfaState.accountId,
+            actorName: mfaState.displayName,
+            targetAccountId: mfaState.accountId,
+            action: 'mfa_recovery_used',
+          },
+          tx,
+        );
+      });
+    }
+
+    const account = await activeRuntime.portals.getPortalAccountById(mfaState.accountId);
+    if (!account) {
+      clearPortalMfaChallengeCookie(req, res);
+      res.status(401).json({ error: 'Portal account is no longer active.' });
+      return;
+    }
+
+    clearPortalMfaChallengeCookie(req, res);
+    const session = await issuePortalToken(activeRuntime, account);
+    setPortalSessionCookie(req, res, session.token);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({
+      account,
+      role: account.role,
+      expiresAt: session.expiresAt,
+    });
+  }));
+
+  app.post(
+    '/api/portal/mfa/setup',
+    requirePortalAuth(activeRuntime, ['staff', 'doctor', 'admin']),
+    asyncHandler(async (req: Request, res: Response) => {
+      const actor = (req as PortalAuthenticatedRequest).portalAccount;
+      if (!actor) {
+        res.status(401).json({ error: 'Portal authentication required.' });
+        return;
+      }
+
+      const secretBase32 = generateTotpSecretBase32();
+      const { encKey } = getPortalMfaKeys();
+      const encryptedPending = encryptTotpSecret(secretBase32, encKey);
+
+      await activeRuntime.withTransaction(async (tx) => {
+        await tx.portals.setPendingMfaSecret(actor.id, encryptedPending, tx);
+        await tx.portals.appendPortalAccountAudit(
+          {
+            actorAccountId: actor.id,
+            actorName: actor.displayName,
+            targetAccountId: actor.id,
+            action: 'mfa_setup_started',
+          },
+          tx,
+        );
+      });
+
+      const otpauthUri = buildOtpAuthUri({
+        issuer: 'Krishna Dental Clinic',
+        accountName: actor.username,
+        secretBase32,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({ secretBase32, otpauthUri });
+    }),
+  );
+
+  app.post(
+    '/api/portal/mfa/confirm',
+    requirePortalAuth(activeRuntime, ['staff', 'doctor', 'admin']),
+    asyncHandler(async (req: Request, res: Response) => {
+      const actor = (req as PortalAuthenticatedRequest).portalAccount;
+      if (!actor) {
+        res.status(401).json({ error: 'Portal authentication required.' });
+        return;
+      }
+
+      const rateKey = `portal-mfa-confirm:${actor.id}:${getClientIp(req)}`;
+      if (
+        !(await enforceEndpointRateLimit(
+          res,
+          rateKey,
+          PORTAL_MFA_AUTH_WINDOW_MS,
+          PORTAL_MFA_MAX_ATTEMPTS,
+          'Too many MFA confirmation attempts. Please wait 15 minutes.',
+        ))
+      ) {
+        return;
+      }
+
+      const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+      const mfaState = await activeRuntime.portals.getPortalAccountMfaState(actor.id);
+      if (!mfaState || !mfaState.pendingSecretEnc) {
+        res.status(400).json({ error: 'Start MFA setup before confirming a code.' });
+        return;
+      }
+
+      const { encKey, recoveryMacKey } = getPortalMfaKeys();
+      const pendingBase32 = decryptTotpSecret(mfaState.pendingSecretEnc, encKey);
+      const totpCheck = verifyTotpCode({ secretBase32: pendingBase32, code });
+      if (!totpCheck.valid) {
+        res.status(400).json({ error: 'Invalid 6-digit authenticator code. Please try again.' });
+        return;
+      }
+
+      const recoveryCodes = generateRecoveryCodes(8);
+      const recoveryHashes = recoveryCodes.map((c) => hashRecoveryCode(c, recoveryMacKey));
+      const finalSecretEnc = encryptTotpSecret(pendingBase32, encKey);
+
+      const updatedAccount = await activeRuntime.withTransaction(async (tx) => {
+        const enabled = await tx.portals.enablePortalAccountMfa(
+          actor.id,
+          finalSecretEnc,
+          JSON.stringify(recoveryHashes),
+          tx,
+        );
+        await tx.portals.updatePortalAccountTotpLastStep(actor.id, totpCheck.acceptedStep, tx);
+        await tx.portals.appendPortalAccountAudit(
+          {
+            actorAccountId: actor.id,
+            actorName: actor.displayName,
+            targetAccountId: actor.id,
+            action: 'mfa_enabled',
+          },
+          tx,
+        );
+        return enabled;
+      });
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({
+        mfaEnabled: true,
+        account: updatedAccount,
+        recoveryCodes,
+      });
+    }),
+  );
+
+  app.post(
+    '/api/portal/mfa/disable',
+    requirePortalAuth(activeRuntime, ['staff', 'doctor', 'admin']),
+    asyncHandler(async (req: Request, res: Response) => {
+      const portalReq = req as PortalAuthenticatedRequest;
+      const actor = portalReq.portalAccount;
+      if (!actor) {
+        res.status(401).json({ error: 'Portal authentication required.' });
+        return;
+      }
+
+      const rateKey = `portal-mfa-disable:${actor.id}:${getClientIp(req)}`;
+      if (
+        !(await enforceEndpointRateLimit(
+          res,
+          rateKey,
+          PORTAL_MFA_AUTH_WINDOW_MS,
+          PORTAL_MFA_MAX_ATTEMPTS,
+          'Too many MFA disable attempts. Please wait 15 minutes.',
+        ))
+      ) {
+        return;
+      }
+
+      const currentPassword =
+        typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+      const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+
+      const passwordValid = await activeRuntime.portals.verifyPortalAccountPassword(
+        actor.id,
+        currentPassword,
+      );
+      if (!passwordValid) {
+        res.status(401).json({ error: 'Current password is required to disable MFA.' });
+        return;
+      }
+
+      const mfaState = await activeRuntime.portals.getPortalAccountMfaState(actor.id);
+      if (!mfaState || !mfaState.mfaEnabled || !mfaState.totpSecretEnc) {
+        res.status(400).json({ error: 'MFA is not currently enabled on this account.' });
+        return;
+      }
+
+      const { encKey, recoveryMacKey } = getPortalMfaKeys();
+      const secretBase32 = decryptTotpSecret(mfaState.totpSecretEnc, encKey);
+      const totpCheck = verifyTotpCode({
+        secretBase32,
+        code,
+        lastAcceptedStep: mfaState.totpLastStep,
+      });
+      const recoveryOk = totpCheck.valid
+        ? true
+        : verifyAndConsumeRecoveryCode(code, mfaState.recoveryHashes, recoveryMacKey).matched;
+
+      if (!recoveryOk) {
+        await activeRuntime.portals.appendPortalAccountAudit({
+          actorAccountId: actor.id,
+          actorName: actor.displayName,
+          targetAccountId: actor.id,
+          action: 'mfa_failed',
+        });
+        res.status(401).json({ error: 'Enter a valid authenticator or recovery code to disable MFA.' });
+        return;
+      }
+
+      const updated = await activeRuntime.withTransaction(async (tx) => {
+        const disabled = await tx.portals.disablePortalAccountMfa(actor.id, tx);
+        await tx.portals.revokeAllPortalSessionsForAccount(
+          actor.id,
+          portalReq.portalSessionIdHash,
+          tx,
+        );
+        await tx.portals.appendPortalAccountAudit(
+          {
+            actorAccountId: actor.id,
+            actorName: actor.displayName,
+            targetAccountId: actor.id,
+            action: 'mfa_disabled',
+          },
+          tx,
+        );
+        return disabled;
+      });
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({ mfaEnabled: false, account: updated });
+    }),
+  );
+
+  app.post(
+    '/api/portal/admin/accounts/:id/mfa/reset',
+    requirePortalAuth(activeRuntime, ['admin']),
+    asyncHandler(async (req: Request, res: Response) => {
+      const admin = (req as PortalAuthenticatedRequest).portalAccount;
+      if (!admin) {
+        res.status(401).json({ error: 'Portal authentication required.' });
+        return;
+      }
+
+      const accountId = cleanText(req.params.id, 80);
+      const target = await activeRuntime.portals.getPortalAccountById(accountId);
+      if (!target || target.role === 'admin' || target.id === admin.id) {
+        res.status(404).json({ error: 'Managed staff or doctor account not found.' });
+        return;
+      }
+
+      const updated = await activeRuntime.withTransaction(async (tx) => {
+        const disabled = await tx.portals.disablePortalAccountMfa(accountId, tx);
+        await tx.portals.revokeAllPortalSessionsForAccount(accountId, undefined, tx);
+        await tx.portals.appendPortalAccountAudit(
+          {
+            actorAccountId: admin.id,
+            actorName: admin.displayName,
+            targetAccountId: accountId,
+            action: 'mfa_reset',
+          },
+          tx,
+        );
+        return disabled;
+      });
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({ ok: true, account: updated });
+    }),
+  );
 
   app.post('/api/portal/logout', asyncHandler(async (req: Request, res: Response) => {
     const auth = extractPortalAuth(req);

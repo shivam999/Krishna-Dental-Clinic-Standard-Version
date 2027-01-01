@@ -18,6 +18,7 @@ import type {
   AppointmentAuditEntry,
   ClinicalRecord,
   ConfiguredPortalAccountSeed,
+  PortalAccountMfaState,
   PortalAccountPublic,
   PortalAuthResult,
   PortalPermissions,
@@ -90,6 +91,53 @@ export interface PortalRepository {
     active: boolean,
     tx?: TransactionContext,
   ): Promise<PortalAccountPublic | null>;
+
+  getPortalAccountMfaState(
+    accountId: string,
+    tx?: TransactionContext,
+  ): Promise<PortalAccountMfaState | null>;
+
+  verifyPortalAccountPassword(
+    accountId: string,
+    password: string,
+    tx?: TransactionContext,
+  ): Promise<boolean>;
+
+  setPendingMfaSecret(
+    accountId: string,
+    pendingSecretEnc: string | null,
+    tx?: TransactionContext,
+  ): Promise<boolean>;
+
+  enablePortalAccountMfa(
+    accountId: string,
+    totpSecretEnc: string,
+    recoveryHashesJson: string,
+    tx?: TransactionContext,
+  ): Promise<PortalAccountPublic | null>;
+
+  updatePortalAccountTotpLastStep(
+    accountId: string,
+    lastStep: number,
+    tx?: TransactionContext,
+  ): Promise<void>;
+
+  consumePortalAccountRecoveryCode(
+    accountId: string,
+    remainingHashesJson: string,
+    tx?: TransactionContext,
+  ): Promise<void>;
+
+  disablePortalAccountMfa(
+    accountId: string,
+    tx?: TransactionContext,
+  ): Promise<PortalAccountPublic | null>;
+
+  revokeAllPortalSessionsForAccount(
+    accountId: string,
+    exceptSessionIdHash?: string,
+    tx?: TransactionContext,
+  ): Promise<void>;
 
   createPortalSessionRecord(
     sessionIdHash: string,

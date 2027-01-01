@@ -18,6 +18,7 @@ import {
   loginPortalRole,
   PortalApiError,
   setupDevPortalAccount,
+  verifyPortalMfa,
   type PortalAuthStatus,
   type PortalRole,
 } from '../../utils/portalApi';
@@ -270,6 +271,8 @@ function RoleLoginShell({ role, onNavigate }: RoleLoginShellProps) {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [wrongPortalHint, setWrongPortalHint] = useState(false);
+  const [mfaRequired, setMfaRequired] = useState(false);
+  const [mfaCode, setMfaCode] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -314,7 +317,12 @@ function RoleLoginShell({ role, onNavigate }: RoleLoginShellProps) {
 
     setSubmitting(true);
     try {
-      await loginPortalRole(role, identifier.trim(), password);
+      const loginResult = await loginPortalRole(role, identifier.trim(), password);
+      if ('mfaRequired' in loginResult && loginResult.mfaRequired) {
+        setMfaRequired(true);
+        setMfaCode('');
+        return;
+      }
       onNavigate(targetDashboard);
     } catch (err) {
       if (err instanceof PortalApiError) {
@@ -324,6 +332,29 @@ function RoleLoginShell({ role, onNavigate }: RoleLoginShellProps) {
         }
       } else {
         setErrorMsg('Unable to verify credentials. Please try again.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleMfaSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    if (!mfaCode.trim()) {
+      setErrorMsg('Enter your 6-digit authenticator code or a recovery code.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await verifyPortalMfa(mfaCode.trim());
+      onNavigate(targetDashboard);
+    } catch (err) {
+      if (err instanceof PortalApiError) {
+        setErrorMsg(err.message);
+      } else {
+        setErrorMsg('Unable to verify MFA code. Please try again.');
       }
     } finally {
       setSubmitting(false);
@@ -594,6 +625,72 @@ function RoleLoginShell({ role, onNavigate }: RoleLoginShellProps) {
                 >
                   {submitting ? 'Creating Local Account...' : `Save & Enter ${roleLabel} Portal`}
                 </button>
+              </form>
+            ) : mfaRequired ? (
+              <form onSubmit={handleMfaSubmit} className="space-y-5">
+                <div>
+                  <span className="inline-block text-[11px] font-mono uppercase tracking-[0.14em] text-primary">
+                    Two-Factor Verification
+                  </span>
+                  <h2 className="font-serif text-[1.5rem] text-on-surface mt-1">
+                    Enter Authenticator Code
+                  </h2>
+                  <p className="text-[13px] text-on-surface-variant mt-1">
+                    Enter the 6-digit TOTP code from your authenticator app or a single-use recovery code.
+                  </p>
+                </div>
+
+                {errorMsg && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-error/30 bg-error-container px-4 py-3 text-[13px] text-error flex items-start gap-2.5"
+                  >
+                    <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor={`portal-mfa-code-${role}`}
+                    className="block text-[12px] font-medium text-on-surface-variant mb-1.5"
+                  >
+                    6-Digit Code or Recovery Code
+                  </label>
+                  <input
+                    id={`portal-mfa-code-${role}`}
+                    type="text"
+                    inputMode="text"
+                    autoComplete="one-time-code"
+                    value={mfaCode}
+                    onChange={(e) => setMfaCode(e.target.value)}
+                    placeholder="123456 or ABCD-EFGH"
+                    required
+                    className="min-h-11 w-full rounded-xl border border-outline bg-surface px-3.5 py-2.5 font-mono text-[15px] tracking-wider text-on-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring focus:border-primary focus:ring-1 focus:ring-primary"
+                  />
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="glass-sheen min-h-11 flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-primary py-3 px-5 text-[14px] font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-60 transition-colors"
+                  >
+                    <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                    {submitting ? 'Verifying Code...' : 'Verify & Enter Portal'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMfaRequired(false);
+                      setMfaCode('');
+                      setErrorMsg(null);
+                    }}
+                    className="min-h-11 rounded-full border border-border-panel px-5 py-2.5 text-[13px] font-medium text-on-surface hover:bg-surface-container transition-colors"
+                  >
+                    Back
+                  </button>
+                </div>
               </form>
             ) : (
               <form onSubmit={handleLogin} className="space-y-5">

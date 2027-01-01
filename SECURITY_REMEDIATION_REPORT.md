@@ -24,8 +24,12 @@
 
 ## 2. Outstanding Security Items (Approved Scope)
 
-1. **TOTP MFA (`RFC 6238`) — Not Yet Implemented (Phase 4):** Encrypted TOTP secret storage, single-use hashed recovery codes, replay prevention, rate-limited challenge verification, and admin enforcement.
-2. **Private GitHub Remote & Branch Protection — Pending (Phase 2):** `.git` initialized locally with 0 commits; no remote, push protection, or CI execution on PRs yet.
-3. **Resend `.local` Sender Fallback & Patient Email Minimization — Pending Wiring (Phase 5):** Remove unroutable `.local` sender fallback in `server.ts` production path and wire `server/emailNotifications.ts` with zero clinical data.
-4. **Sentry PII Scrubbing — Pending (Phase 8):** Strict `beforeSend` / `beforeBreadcrumb` stripping request bodies, cookies, `Authorization`, phone/email/clinical notes, and `/slip/:code` tokens.
-5. **Isolated PostgreSQL `0006` Security Audit — Pending (Phase 6):** Verify `kdc_app` grants (`SELECT, INSERT` only on audit tables) and RLS policies against live PostgreSQL.
+1. **TOTP MFA (`RFC 6238`) — Implemented Locally (PG `0007` Pending Live Validation):**
+   - `server/totpMfa.ts`: RFC 6238 TOTP (`30s` step, `±1` step clock drift, constant-time compare, replay rejection via `totp_last_step`).
+   - Secrets encrypted at rest via AES-256-GCM (`MFA_ENCRYPTION_KEY` / HKDF from `PORTAL_SESSION_SECRET`); 8 single-use recovery codes stored strictly as HMAC-SHA256 hashes.
+   - `kdc_portal_mfa_challenge` `HttpOnly; SameSite=Lax` (`Path=/api/portal/mfa`, 5-min TTL) cannot access `/api/portal/*` session routes; `/api/portal/mfa/verify` enforces `5` attempts / `15` min rate limit and audits `mfa_failed` / `mfa_recovery_used`.
+   - `/api/portal/mfa/disable` requires current password + valid code re-authentication and revokes other active sessions; `/api/portal/admin/accounts/:id/mfa/reset` revokes all target sessions and audits `mfa_reset`.
+2. **Private GitHub Remote & Branch Protection — Deferred by Owner (Local `main` Ready):** Local `.git` committed cleanly with `0` secrets; remote push awaits explicit approval.
+3. **Resend `.local` Sender Fallback & Patient Email Minimization — Pending Phase 5 Approval:** `server/emailNotifications.ts` remains unwired until Phase 5 is approved.
+4. **Sentry PII Scrubbing — Pending Phase 8 Approval.**
+5. **Isolated PostgreSQL `0006` & `0007` Security Audit — Pending Phase 6 Approval.**

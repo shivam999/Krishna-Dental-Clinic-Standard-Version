@@ -26,6 +26,7 @@
 | `0004_phase0_clinical_retention_fk.sql` | `ON DELETE RESTRICT` on `clinical_records.appointment_id` | Tested via mocks; pending isolated PG run |
 | `0005_optional_patient_email.sql` | Additive `appointments.patient_email TEXT` | Tested via mocks; pending isolated PG run |
 | `0006_audit_retention_and_staff_refund_policy.sql` | Adds `'admin'` role, `appointment_audit_log`, `clinical_record_audit_log`, `portal_account_audit_log`, `clinic_schema_migrations`, one-time staff `canRefundPayments: false` | **New (Dec 30)** — SQLite parity & unit tests pass; **isolated PostgreSQL execution pending (Phase 6)** |
+| `0007_totp_mfa.sql` | Adds `totp_enabled`, `totp_secret_enc`, `totp_last_step`, `mfa_recovery_hashes_json`, `mfa_pending_secret_enc` on `portal_accounts` + MFA audit actions on `portal_account_audit_log` | **New (Phase 4)** — SQLite auto-upgrade & `pgSchemaVerify` parity pass; **isolated PostgreSQL execution pending (Phase 6)** |
 
 ---
 

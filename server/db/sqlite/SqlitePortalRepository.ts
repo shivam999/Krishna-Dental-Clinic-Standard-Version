@@ -2,17 +2,21 @@ import {
   authenticatePortalAccount as sqliteAuthenticatePortalAccount,
   appendAppointmentAudit as sqliteAppendAppointmentAudit,
   appendPortalAccountAudit as sqliteAppendPortalAccountAudit,
+  consumePortalAccountRecoveryCode as sqliteConsumePortalAccountRecoveryCode,
   createManagedPortalAccount as sqliteCreateManagedPortalAccount,
   claimLocalDevPortalAccount as sqliteClaimLocalDevPortalAccount,
   correctPaymentRecord as sqliteCorrectPaymentRecord,
   createPaymentRecord as sqliteCreatePaymentRecord,
   createPortalSessionRecord as sqliteCreatePortalSessionRecord,
+  disablePortalAccountMfa as sqliteDisablePortalAccountMfa,
+  enablePortalAccountMfa as sqliteEnablePortalAccountMfa,
   getAppointmentBillingSnapshot as sqliteGetAppointmentBillingSnapshot,
   getAppointmentBillingSnapshots as sqliteGetAppointmentBillingSnapshots,
   getClinicalRecordByAppointmentId as sqliteGetClinicalRecordByAppointmentId,
   getPaymentAuditTrail as sqliteGetPaymentAuditTrail,
   getPaymentById as sqliteGetPaymentById,
   getPortalAccountById as sqliteGetPortalAccountById,
+  getPortalAccountMfaState as sqliteGetPortalAccountMfaState,
   getPortalRoleSetupMode as sqliteGetPortalRoleSetupMode,
   listClinicalRecordsForDate as sqliteListClinicalRecordsForDate,
   listAppointmentAudit as sqliteListAppointmentAudit,
@@ -22,12 +26,16 @@ import {
   listPaymentRecords as sqliteListPaymentRecords,
   processPaymentRefund as sqliteProcessPaymentRefund,
   resolveActivePortalSession as sqliteResolveActivePortalSession,
+  revokeAllPortalSessionsForAccount as sqliteRevokeAllPortalSessionsForAccount,
   revokePortalSessionRecord as sqliteRevokePortalSessionRecord,
+  setPendingMfaSecret as sqliteSetPendingMfaSecret,
   summarizePayments as sqliteSummarizePayments,
   updatePortalAccountPermissions as sqliteUpdatePortalAccountPermissions,
+  updatePortalAccountTotpLastStep as sqliteUpdatePortalAccountTotpLastStep,
   setPortalAccountActive as sqliteSetPortalAccountActive,
   upsertClinicalRecord as sqliteUpsertClinicalRecord,
   upsertConfiguredPortalAccountsList as sqliteUpsertConfiguredPortalAccountsList,
+  verifyPortalAccountPassword as sqliteVerifyPortalAccountPassword,
 } from '../../portalDb.ts';
 import type { PortalRepository } from '../interfaces/PortalRepository.ts';
 import type { TransactionContext } from '../interfaces/TransactionContext.ts';
@@ -52,6 +60,7 @@ import type {
   PortalAccountAuditEntry,
   ClinicalRecord,
   ConfiguredPortalAccountSeed,
+  PortalAccountMfaState,
   PortalAccountPublic,
   PortalAuthResult,
   PortalPermissions,
@@ -404,6 +413,109 @@ export class SqlitePortalRepository implements PortalRepository {
     assertActiveSqliteTx(tx);
     try {
       return sqliteListPatientSummaries();
+    } catch (err) {
+      mapSqliteError(err);
+    }
+  }
+
+  async getPortalAccountMfaState(
+    accountId: string,
+    tx?: TransactionContext,
+  ): Promise<PortalAccountMfaState | null> {
+    assertActiveSqliteTx(tx);
+    try {
+      return sqliteGetPortalAccountMfaState(accountId);
+    } catch (err) {
+      mapSqliteError(err);
+    }
+  }
+
+  async verifyPortalAccountPassword(
+    accountId: string,
+    password: string,
+    tx?: TransactionContext,
+  ): Promise<boolean> {
+    assertActiveSqliteTx(tx);
+    try {
+      return sqliteVerifyPortalAccountPassword(accountId, password);
+    } catch (err) {
+      mapSqliteError(err);
+    }
+  }
+
+  async setPendingMfaSecret(
+    accountId: string,
+    pendingSecretEnc: string | null,
+    tx?: TransactionContext,
+  ): Promise<boolean> {
+    assertActiveSqliteTx(tx);
+    try {
+      return sqliteSetPendingMfaSecret(accountId, pendingSecretEnc);
+    } catch (err) {
+      mapSqliteError(err);
+    }
+  }
+
+  async enablePortalAccountMfa(
+    accountId: string,
+    totpSecretEnc: string,
+    recoveryHashesJson: string,
+    tx?: TransactionContext,
+  ): Promise<PortalAccountPublic | null> {
+    assertActiveSqliteTx(tx);
+    try {
+      return sqliteEnablePortalAccountMfa(accountId, totpSecretEnc, recoveryHashesJson, this.env);
+    } catch (err) {
+      mapSqliteError(err);
+    }
+  }
+
+  async updatePortalAccountTotpLastStep(
+    accountId: string,
+    lastStep: number,
+    tx?: TransactionContext,
+  ): Promise<void> {
+    assertActiveSqliteTx(tx);
+    try {
+      sqliteUpdatePortalAccountTotpLastStep(accountId, lastStep);
+    } catch (err) {
+      mapSqliteError(err);
+    }
+  }
+
+  async consumePortalAccountRecoveryCode(
+    accountId: string,
+    remainingHashesJson: string,
+    tx?: TransactionContext,
+  ): Promise<void> {
+    assertActiveSqliteTx(tx);
+    try {
+      sqliteConsumePortalAccountRecoveryCode(accountId, remainingHashesJson);
+    } catch (err) {
+      mapSqliteError(err);
+    }
+  }
+
+  async disablePortalAccountMfa(
+    accountId: string,
+    tx?: TransactionContext,
+  ): Promise<PortalAccountPublic | null> {
+    assertActiveSqliteTx(tx);
+    try {
+      return sqliteDisablePortalAccountMfa(accountId, this.env);
+    } catch (err) {
+      mapSqliteError(err);
+    }
+  }
+
+  async revokeAllPortalSessionsForAccount(
+    accountId: string,
+    exceptSessionIdHash?: string,
+    tx?: TransactionContext,
+  ): Promise<void> {
+    assertActiveSqliteTx(tx);
+    try {
+      sqliteRevokeAllPortalSessionsForAccount(accountId, exceptSessionIdHash);
     } catch (err) {
       mapSqliteError(err);
     }

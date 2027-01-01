@@ -28,6 +28,19 @@ export interface PortalAccountPublic {
   email?: string;
   displayName: string;
   permissions: PortalPermissions;
+  mfaEnabled?: boolean;
+}
+
+export interface PortalAccountMfaState {
+  accountId: string;
+  role: PortalRole;
+  username: string;
+  displayName: string;
+  mfaEnabled: boolean;
+  totpSecretEnc: string | null;
+  totpLastStep: number;
+  recoveryHashes: string[];
+  pendingSecretEnc: string | null;
 }
 
 interface RawPortalAccountRow {
@@ -39,6 +52,11 @@ interface RawPortalAccountRow {
   password_hash: string;
   permissions_json: string;
   active: number;
+  totp_enabled?: number;
+  totp_secret_enc?: string | null;
+  totp_last_step?: number;
+  mfa_recovery_hashes_json?: string;
+  mfa_pending_secret_enc?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -299,7 +317,17 @@ export function initPortalTables(db: DatabaseSync = getSharedSqliteDb()): void {
       actor_account_id TEXT NOT NULL,
       actor_name TEXT NOT NULL,
       target_account_id TEXT NOT NULL,
-      action TEXT NOT NULL CHECK (action IN ('created', 'permissions_updated', 'deactivated')),
+      action TEXT NOT NULL CHECK (action IN (
+        'created',
+        'permissions_updated',
+        'deactivated',
+        'mfa_setup_started',
+        'mfa_enabled',
+        'mfa_disabled',
+        'mfa_recovery_used',
+        'mfa_reset',
+        'mfa_failed'
+      )),
       created_at TEXT NOT NULL
     );
 
@@ -368,7 +396,80 @@ export function initPortalTables(db: DatabaseSync = getSharedSqliteDb()): void {
   }
 
   ensurePortalAdminRoleConstraints(db);
+  ensurePortalMfaSchema(db);
   ensureClinicalRecordsFkRestrict(db);
+}
+
+function ensurePortalMfaSchema(db: DatabaseSync): void {
+  const cols = db.prepare("PRAGMA table_info('portal_accounts')").all() as Array<{ name: string }>;
+  const colNames = new Set(cols.map((c) => c.name));
+  const additions: Array<[string, string]> = [
+    ['totp_enabled', 'INTEGER NOT NULL DEFAULT 0'],
+    ['totp_secret_enc', 'TEXT'],
+    ['totp_last_step', 'INTEGER NOT NULL DEFAULT -1'],
+    ['mfa_recovery_hashes_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['mfa_pending_secret_enc', 'TEXT'],
+  ];
+  for (const [col, def] of additions) {
+    if (!colNames.has(col)) {
+      db.exec(`ALTER TABLE portal_accounts ADD COLUMN ${col} ${def};`);
+    }
+  }
+
+  const auditRow = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'portal_account_audit_log'")
+    .get() as { sql?: string } | undefined;
+  if (auditRow?.sql && !auditRow.sql.includes("'mfa_enabled'")) {
+    if (db.isTransaction) {
+      throw new Error('Cannot upgrade portal_account_audit_log inside an active SQLite transaction.');
+    }
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      db.exec(`
+        DROP TRIGGER IF EXISTS portal_account_audit_log_no_update;
+        DROP TRIGGER IF EXISTS portal_account_audit_log_no_delete;
+        CREATE TABLE portal_account_audit_log_mfa (
+          id TEXT PRIMARY KEY,
+          actor_account_id TEXT NOT NULL,
+          actor_name TEXT NOT NULL,
+          target_account_id TEXT NOT NULL,
+          action TEXT NOT NULL CHECK (action IN (
+            'created',
+            'permissions_updated',
+            'deactivated',
+            'mfa_setup_started',
+            'mfa_enabled',
+            'mfa_disabled',
+            'mfa_recovery_used',
+            'mfa_reset',
+            'mfa_failed'
+          )),
+          created_at TEXT NOT NULL
+        );
+        INSERT INTO portal_account_audit_log_mfa SELECT * FROM portal_account_audit_log;
+        DROP TABLE portal_account_audit_log;
+        ALTER TABLE portal_account_audit_log_mfa RENAME TO portal_account_audit_log;
+        CREATE INDEX IF NOT EXISTS idx_portal_account_audit_created
+          ON portal_account_audit_log (created_at DESC);
+        CREATE TRIGGER IF NOT EXISTS portal_account_audit_log_no_update
+          BEFORE UPDATE ON portal_account_audit_log BEGIN
+            SELECT RAISE(ABORT, 'portal_account_audit_log is append-only');
+          END;
+        CREATE TRIGGER IF NOT EXISTS portal_account_audit_log_no_delete
+          BEFORE DELETE ON portal_account_audit_log BEGIN
+            SELECT RAISE(ABORT, 'portal_account_audit_log is append-only');
+          END;
+      `);
+      db.exec('COMMIT;');
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK;');
+      } catch {
+        // Ignore rollback failure
+      }
+      throw err;
+    }
+  }
 }
 
 function ensurePortalAdminRoleConstraints(db: DatabaseSync): void {
@@ -605,6 +706,7 @@ function mapAccountRow(
     email: row.email || undefined,
     displayName: row.display_name,
     permissions: parsePermissions(role, row.permissions_json, env),
+    mfaEnabled: Boolean(row.totp_enabled),
   };
 }
 
@@ -1188,7 +1290,16 @@ export function appendPortalAccountAudit(input: {
   actorAccountId: string;
   actorName: string;
   targetAccountId: string;
-  action: 'created' | 'permissions_updated' | 'deactivated';
+  action:
+    | 'created'
+    | 'permissions_updated'
+    | 'deactivated'
+    | 'mfa_setup_started'
+    | 'mfa_enabled'
+    | 'mfa_disabled'
+    | 'mfa_recovery_used'
+    | 'mfa_reset'
+    | 'mfa_failed';
 }): void {
   initPortalTables();
   getSharedSqliteDb()
@@ -2102,4 +2213,134 @@ export function listPatientSummaries(): PatientSummary[] {
     totalPaid: paiseToInr(p.totalPaidPaise),
     outstandingBalance: paiseToInr(Math.max(0, p.totalBilledPaise - p.totalPaidPaise)),
   }));
+}
+
+export function getPortalAccountMfaState(accountId: string): PortalAccountMfaState | null {
+  initPortalTables();
+  const row = getSharedSqliteDb()
+    .prepare(
+      `SELECT id, role, username, display_name, totp_enabled, totp_secret_enc,
+              totp_last_step, mfa_recovery_hashes_json, mfa_pending_secret_enc
+       FROM portal_accounts
+       WHERE id = ? AND active = 1`,
+    )
+    .get(accountId) as RawPortalAccountRow | undefined;
+  if (!row) return null;
+
+  let recoveryHashes: string[] = [];
+  try {
+    const parsed = JSON.parse(row.mfa_recovery_hashes_json || '[]') as unknown;
+    if (Array.isArray(parsed)) {
+      recoveryHashes = parsed.filter((v): v is string => typeof v === 'string');
+    }
+  } catch {
+    recoveryHashes = [];
+  }
+
+  const role: PortalRole = row.role === 'doctor' || row.role === 'admin' ? row.role : 'staff';
+  return {
+    accountId: row.id,
+    role,
+    username: row.username,
+    displayName: row.display_name,
+    mfaEnabled: Boolean(row.totp_enabled),
+    totpSecretEnc: row.totp_secret_enc ?? null,
+    totpLastStep: typeof row.totp_last_step === 'number' ? row.totp_last_step : -1,
+    recoveryHashes,
+    pendingSecretEnc: row.mfa_pending_secret_enc ?? null,
+  };
+}
+
+export function verifyPortalAccountPassword(accountId: string, password: string): boolean {
+  initPortalTables();
+  if (!password) return false;
+  const row = getSharedSqliteDb()
+    .prepare('SELECT password_hash FROM portal_accounts WHERE id = ? AND active = 1')
+    .get(accountId) as { password_hash?: string } | undefined;
+  return Boolean(row?.password_hash && verifyScryptPasscodeHash(password, row.password_hash));
+}
+
+export function setPendingMfaSecret(accountId: string, pendingSecretEnc: string | null): boolean {
+  initPortalTables();
+  const res = getSharedSqliteDb()
+    .prepare('UPDATE portal_accounts SET mfa_pending_secret_enc = ?, updated_at = ? WHERE id = ? AND active = 1')
+    .run(pendingSecretEnc, new Date().toISOString(), accountId);
+  return Number(res.changes || 0) > 0;
+}
+
+export function enablePortalAccountMfa(
+  accountId: string,
+  totpSecretEnc: string,
+  recoveryHashesJson: string,
+  env: Record<string, string | undefined> = process.env,
+): PortalAccountPublic | null {
+  initPortalTables();
+  const now = new Date().toISOString();
+  getSharedSqliteDb()
+    .prepare(
+      `UPDATE portal_accounts
+       SET totp_enabled = 1,
+           totp_secret_enc = ?,
+           totp_last_step = -1,
+           mfa_recovery_hashes_json = ?,
+           mfa_pending_secret_enc = NULL,
+           updated_at = ?
+       WHERE id = ? AND active = 1`,
+    )
+    .run(totpSecretEnc, recoveryHashesJson, now, accountId);
+  return getPortalAccountById(accountId, env);
+}
+
+export function updatePortalAccountTotpLastStep(accountId: string, lastStep: number): void {
+  initPortalTables();
+  getSharedSqliteDb()
+    .prepare('UPDATE portal_accounts SET totp_last_step = ?, updated_at = ? WHERE id = ?')
+    .run(lastStep, new Date().toISOString(), accountId);
+}
+
+export function consumePortalAccountRecoveryCode(
+  accountId: string,
+  remainingHashesJson: string,
+): void {
+  initPortalTables();
+  getSharedSqliteDb()
+    .prepare('UPDATE portal_accounts SET mfa_recovery_hashes_json = ?, updated_at = ? WHERE id = ?')
+    .run(remainingHashesJson, new Date().toISOString(), accountId);
+}
+
+export function disablePortalAccountMfa(
+  accountId: string,
+  env: Record<string, string | undefined> = process.env,
+): PortalAccountPublic | null {
+  initPortalTables();
+  const now = new Date().toISOString();
+  getSharedSqliteDb()
+    .prepare(
+      `UPDATE portal_accounts
+       SET totp_enabled = 0,
+           totp_secret_enc = NULL,
+           totp_last_step = -1,
+           mfa_recovery_hashes_json = '[]',
+           mfa_pending_secret_enc = NULL,
+           updated_at = ?
+       WHERE id = ? AND active = 1`,
+    )
+    .run(now, accountId);
+  return getPortalAccountById(accountId, env);
+}
+
+export function revokeAllPortalSessionsForAccount(
+  accountId: string,
+  exceptSessionIdHash?: string,
+): void {
+  initPortalTables();
+  const db = getSharedSqliteDb();
+  if (exceptSessionIdHash) {
+    db.prepare('DELETE FROM portal_sessions WHERE account_id = ? AND session_id_hash <> ?').run(
+      accountId,
+      exceptSessionIdHash,
+    );
+  } else {
+    db.prepare('DELETE FROM portal_sessions WHERE account_id = ?').run(accountId);
+  }
 }

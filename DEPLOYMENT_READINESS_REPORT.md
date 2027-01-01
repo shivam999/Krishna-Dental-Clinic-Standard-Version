@@ -23,7 +23,7 @@
 ## 2. Mandatory Pre-Launch Gates Remaining
 
 1. **Source-of-Truth & Workspace Cleanup (Phase 2):** Align root workspace vs `Export-20261229`, back up `data/clinic-bookings.sqlite` off-host, remove archival ZIPs, push private GitHub repo, verify CI green.
-2. **Security Completion (Phases 3–4):** Implement TOTP MFA (`RFC 6238`) + recovery codes + tests.
+2. **Security Completion (Phases 3–4):** Complete locally (`admin` role, refund separation, `WRONG_PORTAL` fix, TOTP MFA + recovery codes + replay/brute-force defense); isolated PostgreSQL `0006`–`0007` verification pending Phase 6.
 3. **Patient Email Wiring (Phase 5):** Wire `server/emailNotifications.ts` into `server.ts` booking & cancel flows, remove `.local` fallback in prod, verify sandbox delivery.
 4. **Zero-Skip PostgreSQL & Backup Drills (Phases 6–7):** Run all 96 tests (`0` skips) on isolated PG18 with `0006`, rehearse SQLite→PG migration on a backup copy, verify `pg_dump` restore.
 5. **Staging & Production Cutover (Phases 8–9):** Provision Render + Supabase Pro Mumbai + Upstash Mumbai + Cloudflare + Sentry, run responsive/dual-theme QA, obtain owner launch sign-off.
