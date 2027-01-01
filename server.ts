@@ -46,6 +46,7 @@ import {
   sendResendEmail,
   validateProductionEmailConfig,
 } from './server/emailNotifications.ts';
+import { isTransientRetryableDbError } from './server/db/errors/DatabaseErrors.ts';
 import {
   buildOtpAuthUri,
   decryptTotpSecret,
@@ -54,6 +55,8 @@ import {
   generateRecoveryCodes,
   generateTotpSecretBase32,
   hashRecoveryCode,
+  isAdminMfaEnrollmentRequired,
+  resolveMfaEncryptionKey,
   verifyAndConsumeRecoveryCode,
   verifyTotpCode,
 } from './server/totpMfa.ts';
@@ -1324,7 +1327,11 @@ const PORTAL_MFA_AUTH_WINDOW_MS = 15 * 60 * 1000;
 const PORTAL_MFA_MAX_ATTEMPTS = 5;
 
 function getPortalMfaKeys() {
-  const seed = process.env.MFA_ENCRYPTION_KEY?.trim() || PORTAL_SESSION_SECRET;
+  const seed = resolveMfaEncryptionKey({
+    isProduction: IS_PRODUCTION,
+    env: process.env,
+    fallbackSecret: PORTAL_SESSION_SECRET,
+  });
   return deriveMfaKeyMaterial(seed);
 }
 
@@ -1614,6 +1621,21 @@ function requirePortalAuth(runtime: DatabaseRuntime, allowedRoles: PortalRole[])
         return;
       }
 
+      if (
+        resolved.account.role === 'admin' &&
+        allowedRoles.length === 1 &&
+        allowedRoles[0] === 'admin' &&
+        isAdminMfaEnrollmentRequired({ isProduction: IS_PRODUCTION, env: process.env }) &&
+        !resolved.account.mfaEnabled
+      ) {
+        res.status(403).json({
+          error:
+            'Administrator MFA enrollment is required before accessing administrative controls. Complete MFA setup first.',
+          code: 'ADMIN_MFA_ENROLLMENT_REQUIRED',
+        });
+        return;
+      }
+
       const portalReq = req as PortalAuthenticatedRequest;
       portalReq.portalAccount = resolved.account;
       portalReq.portalAuthSource = resolved.source;
@@ -1676,6 +1698,11 @@ function parsePaymentFilterQuery(query: Request['query']): PaymentFilterOptions 
 }
 
 export async function startServer() {
+  resolveMfaEncryptionKey({
+    isProduction: IS_PRODUCTION,
+    env: process.env,
+    fallbackSecret: PORTAL_SESSION_SECRET,
+  });
   if (IS_PRODUCTION) {
     validateProductionEmailConfig({ isProduction: true, env: process.env });
     if (!process.env.CLINIC_DESK_PASSCODE?.trim()) {
@@ -1817,7 +1844,7 @@ export async function startServer() {
   });
 
   app.use(
-    ['/desk', '/api/desk', '/slip', '/portals', '/staff', '/doctor', '/api/portal'],
+    ['/desk', '/api/desk', '/slip', '/portals', '/staff', '/doctor', '/admin', '/api/portal'],
     (_req: Request, res: Response, next: NextFunction) => {
       res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       next();
@@ -1921,7 +1948,7 @@ export async function startServer() {
 
     let stored;
     try {
-      const atomicResult = await activeRuntime.bookings.createAppointmentWithQuotas({
+      const atomicInput = {
         clientIp,
         istToday: istClock.todayIso,
         istMinutesNow: istClock.minutesNow,
@@ -1943,7 +1970,24 @@ export async function startServer() {
           notes: input.notes,
           slipTtlMs: SLIP_TOKEN_TTL_MS,
         },
-      });
+      };
+      const maxAttempts = 3;
+      let atomicResult: Awaited<ReturnType<typeof activeRuntime.bookings.createAppointmentWithQuotas>> | undefined;
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+          atomicResult = await activeRuntime.bookings.createAppointmentWithQuotas(atomicInput);
+          break;
+        } catch (retryErr) {
+          if (isTransientRetryableDbError(retryErr) && attempt < maxAttempts) {
+            await new Promise((resolve) => setTimeout(resolve, attempt * 25));
+            continue;
+          }
+          throw retryErr;
+        }
+      }
+      if (!atomicResult) {
+        throw new Error('Failed to persist appointment.');
+      }
       if (atomicResult.outcome === 'ip_limit_reached') {
         res.status(429).json({
           error: `You have reached the daily online booking limit (${MAX_DAILY_BOOKINGS_PER_IP} bookings per day). To book additional visits or reschedule, please call the clinic at ${CLINIC_PHONE_CONTACT}.`,
@@ -2742,6 +2786,17 @@ export async function startServer() {
       const actor = portalReq.portalAccount;
       if (!actor) {
         res.status(401).json({ error: 'Portal authentication required.' });
+        return;
+      }
+
+      if (
+        actor.role === 'admin' &&
+        isAdminMfaEnrollmentRequired({ isProduction: IS_PRODUCTION, env: process.env })
+      ) {
+        res.status(403).json({
+          error: 'Administrator MFA cannot be disabled while ADMIN_MFA_REQUIRED is active.',
+          code: 'ADMIN_MFA_ENROLLMENT_REQUIRED',
+        });
         return;
       }
 
@@ -3547,8 +3602,30 @@ export async function startServer() {
     },
   );
 
+  const SLIP_READ_RATE_WINDOW_MS = 10 * 60 * 1000;
+  const SLIP_READ_MAX_REQUESTS = Math.max(
+    1,
+    Number.parseInt(process.env.SLIP_READ_MAX_REQUESTS || '30', 10) || 30,
+  );
+  const SLIP_CANCEL_RATE_WINDOW_MS = 15 * 60 * 1000;
+  const SLIP_CANCEL_MAX_REQUESTS = Math.max(
+    1,
+    Number.parseInt(process.env.SLIP_CANCEL_MAX_REQUESTS || '10', 10) || 10,
+  );
+
   // Patient appointment slip page (with PDF download and cancel/free-slot action)
   app.get('/slip/:code', asyncHandler(async (req: Request, res: Response) => {
+    if (
+      !(await enforceEndpointRateLimit(
+        res,
+        `slip-read:${getClientIp(req)}`,
+        SLIP_READ_RATE_WINDOW_MS,
+        SLIP_READ_MAX_REQUESTS,
+        'Too many appointment slip requests. Please wait a few minutes.',
+      ))
+    ) {
+      return;
+    }
     const code = typeof req.params.code === 'string' ? req.params.code : '';
     const appointment = await activeRuntime.bookings.getAppointmentBySlipCode(code);
     if (!appointment) {
@@ -3567,6 +3644,17 @@ export async function startServer() {
 
   // Direct PDF slip download (includes clickable cancel link to the slip page)
   app.get('/slip/:code/pdf', asyncHandler(async (req: Request, res: Response) => {
+    if (
+      !(await enforceEndpointRateLimit(
+        res,
+        `slip-read:${getClientIp(req)}`,
+        SLIP_READ_RATE_WINDOW_MS,
+        SLIP_READ_MAX_REQUESTS,
+        'Too many appointment slip requests. Please wait a few minutes.',
+      ))
+    ) {
+      return;
+    }
     const code = typeof req.params.code === 'string' ? req.params.code : '';
     const booking = await activeRuntime.bookings.resolveSlipCode(code);
     if (!booking) {
@@ -3580,6 +3668,17 @@ export async function startServer() {
 
   // Patient self-cancel confirmation page (GET never mutates state)
   app.get('/slip/:code/cancel', asyncHandler(async (req: Request, res: Response) => {
+    if (
+      !(await enforceEndpointRateLimit(
+        res,
+        `slip-read:${getClientIp(req)}`,
+        SLIP_READ_RATE_WINDOW_MS,
+        SLIP_READ_MAX_REQUESTS,
+        'Too many appointment slip requests. Please wait a few minutes.',
+      ))
+    ) {
+      return;
+    }
     const code = typeof req.params.code === 'string' ? req.params.code : '';
     const appointment = await activeRuntime.bookings.getAppointmentBySlipCode(code);
     if (!appointment) {
@@ -3595,6 +3694,17 @@ export async function startServer() {
 
   // Patient self-cancel action (POST frees the 30-minute slot immediately)
   app.post('/slip/:code/cancel', asyncHandler(async (req: Request, res: Response) => {
+    if (
+      !(await enforceEndpointRateLimit(
+        res,
+        `slip-cancel:${getClientIp(req)}`,
+        SLIP_CANCEL_RATE_WINDOW_MS,
+        SLIP_CANCEL_MAX_REQUESTS,
+        'Too many cancellation attempts. Please wait a few minutes.',
+      ))
+    ) {
+      return;
+    }
     if (!isSameOriginPost(req)) {
       res.status(403).type('text/plain').send('Cross-origin cancellation requests are not allowed.');
       return;
@@ -3658,6 +3768,17 @@ export async function startServer() {
   }));
 
   app.get('/api/appointments/slip.pdf', asyncHandler(async (req: Request, res: Response) => {
+    if (
+      !(await enforceEndpointRateLimit(
+        res,
+        `slip-read:${getClientIp(req)}`,
+        SLIP_READ_RATE_WINDOW_MS,
+        SLIP_READ_MAX_REQUESTS,
+        'Too many appointment slip requests. Please wait a few minutes.',
+      ))
+    ) {
+      return;
+    }
     const tokenParam = typeof req.query.token === 'string' ? req.query.token : '';
     const booking = verifySignedSlipToken(tokenParam);
 
@@ -3684,7 +3805,9 @@ export async function startServer() {
       req.path === '/staff' ||
       req.path.startsWith('/staff/') ||
       req.path === '/doctor' ||
-      req.path.startsWith('/doctor/')
+      req.path.startsWith('/doctor/') ||
+      req.path === '/admin' ||
+      req.path.startsWith('/admin/')
     ) {
       html = html.replace(
         /<meta\s+name="robots"\s+content="[^"]*"\s*\/?>/i,

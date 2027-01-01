@@ -96,6 +96,7 @@ async function startEmailTestServer(options: {
       BOOKINGS_DB_PATH: options.dbPath,
       DESK_SESSION_SECRET: 'phase5-desk-secret-at-least-32-characters-long',
       PORTAL_SESSION_SECRET: 'phase5-portal-secret-at-least-32-characters',
+      MFA_ENCRYPTION_KEY: 'phase5-mfa-enc-key-at-least-32-characters-long',
       PDF_SIGNING_SECRET: 'phase5-pdf-secret-at-least-32-characters-long',
       CLINIC_DESK_PASSCODE: 'DeskPhase5Pass!99',
       RATE_LIMIT_ALLOW_MEMORY: 'true',

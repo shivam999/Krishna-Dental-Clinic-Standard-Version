@@ -113,6 +113,7 @@ async function startPortalTestServer(options: {
     DESK_SESSION_SECRET: TEST_DESK_SECRET,
     PDF_SIGNING_SECRET: TEST_PDF_SECRET,
     PORTAL_SESSION_SECRET: TEST_PORTAL_SECRET,
+    MFA_ENCRYPTION_KEY: 'portal-pay-test-mfa-key-123456789012345',
     RATE_LIMIT_ALLOW_MEMORY: 'true',
     DEPLOYMENT_TOPOLOGY: 'single-instance',
     ...(options.publicAppUrl ? { PUBLIC_APP_URL: options.publicAppUrl } : {}),

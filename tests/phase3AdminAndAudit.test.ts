@@ -92,6 +92,8 @@ async function startAdminTestServer(options: {
       BOOKINGS_DB_PATH: options.dbPath,
       DESK_SESSION_SECRET: 'phase3-desk-secret-at-least-32-characters-long',
       PORTAL_SESSION_SECRET: 'phase3-portal-secret-at-least-32-characters',
+      MFA_ENCRYPTION_KEY: 'phase3-mfa-enc-key-at-least-32-characters-long',
+      ADMIN_MFA_REQUIRED: 'false',
       PDF_SIGNING_SECRET: 'phase3-pdf-secret-at-least-32-characters-long',
       CLINIC_DESK_PASSCODE: 'DeskPhase3Pass!99',
       RATE_LIMIT_ALLOW_MEMORY: 'true',

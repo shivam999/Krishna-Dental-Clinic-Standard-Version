@@ -730,6 +730,7 @@ test('Stage 8A Phase 0: desk cancellation preserves clinical records, RBAC isola
       DESK_SESSION_SECRET: 'd'.repeat(48),
       PDF_SIGNING_SECRET: 'p'.repeat(48),
       PORTAL_SESSION_SECRET: 'k'.repeat(48),
+      MFA_ENCRYPTION_KEY: 'stage8-mfa-key-12345678901234567890123',
       RATE_LIMIT_ALLOW_MEMORY: 'true',
       DEPLOYMENT_TOPOLOGY: 'single-instance',
       STAFF_PORTAL_USERNAME: 'phase0.staff',

@@ -403,7 +403,7 @@ export function purgeExpiredRecords(
     (
       db
         .prepare(
-          "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('payments', 'clinical_records', 'follow_ups', 'portal_sessions')",
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('payments', 'clinical_records', 'portal_sessions')",
         )
         .all() as Array<{ name: string }>
     ).map((r) => r.name),
@@ -417,23 +417,6 @@ export function purgeExpiredRecords(
     guards.push(
       'AND NOT EXISTS (SELECT 1 FROM clinical_records cr WHERE cr.appointment_id = appointments.id)',
     );
-  }
-  if (existingTables.has('follow_ups')) {
-    const followUpCols = new Set(
-      (db.prepare("PRAGMA table_info('follow_ups')").all() as Array<{ name: string }>).map(
-        (c) => c.name,
-      ),
-    );
-    const colChecks: string[] = [];
-    if (followUpCols.has('appointment_id')) {
-      colChecks.push('f.appointment_id = appointments.id');
-    }
-    if (followUpCols.has('booked_appointment_id')) {
-      colChecks.push('f.booked_appointment_id = appointments.id');
-    }
-    if (colChecks.length > 0) {
-      guards.push(`AND NOT EXISTS (SELECT 1 FROM follow_ups f WHERE ${colChecks.join(' OR ')})`);
-    }
   }
 
   const deletedAppointments = db

@@ -847,6 +847,7 @@ test('Phase 1 (live server.ts): RETENTION_ENABLED=false preserves records and ro
       DESK_SESSION_SECRET: TEST_DESK_SECRET,
       PDF_SIGNING_SECRET: TEST_PDF_SECRET,
       PORTAL_SESSION_SECRET: TEST_PORTAL_SECRET,
+      MFA_ENCRYPTION_KEY: 'stage7-mfa-key-12345678901234567890123',
     };
 
     // Boot 1: RETENTION_ENABLED=false -> must NOT purge
@@ -1007,6 +1008,7 @@ test('Phase 2: SQLite closeBookingsDb checks busy/log/checkpointed and WAL bytes
               DESK_SESSION_SECRET: TEST_DESK_SECRET,
               PDF_SIGNING_SECRET: TEST_PDF_SECRET,
               PORTAL_SESSION_SECRET: TEST_PORTAL_SECRET,
+              MFA_ENCRYPTION_KEY: 'stage7-mfa-key-12345678901234567890123',
             },
             stdio: ['ignore', 'pipe', 'pipe'],
           },
@@ -1262,6 +1264,7 @@ test('Phase 3: Production fail-closed Redis policy, startup PING enforcement, an
           DESK_SESSION_SECRET: TEST_DESK_SECRET,
           PDF_SIGNING_SECRET: TEST_PDF_SECRET,
           PORTAL_SESSION_SECRET: TEST_PORTAL_SECRET,
+          MFA_ENCRYPTION_KEY: 'stage7-mfa-key-12345678901234567890123',
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -1292,6 +1295,7 @@ test('Phase 3: Production fail-closed Redis policy, startup PING enforcement, an
             DESK_SESSION_SECRET: TEST_DESK_SECRET,
             PDF_SIGNING_SECRET: TEST_PDF_SECRET,
             PORTAL_SESSION_SECRET: TEST_PORTAL_SECRET,
+            MFA_ENCRYPTION_KEY: 'stage7-mfa-key-12345678901234567890123',
           },
           stdio: ['ignore', 'pipe', 'pipe'],
         });

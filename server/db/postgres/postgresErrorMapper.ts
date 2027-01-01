@@ -49,10 +49,13 @@ const UNAVAILABLE_PG_CODES = new Set([
   '53300', // too_many_connections
 ]);
 
-const TRANSACTION_PG_CODES = new Set([
+const TRANSIENT_RETRYABLE_PG_CODES = new Set([
   '40001', // serialization_failure
   '40P01', // deadlock_detected
   '55P03', // lock_not_available
+]);
+
+const NON_RETRYABLE_TRANSACTION_PG_CODES = new Set([
   '57014', // query_canceled / statement_timeout
   '22P02', // invalid_text_representation
   '23502', // not_null_violation
@@ -118,10 +121,19 @@ export function mapPostgresError(err: unknown): never {
     );
   }
 
-  if (TRANSACTION_PG_CODES.has(code)) {
+  if (TRANSIENT_RETRYABLE_PG_CODES.has(code)) {
     throw new DatabaseTransactionError(
-      'PostgreSQL transaction failed or timed out while acquiring locks.',
+      'PostgreSQL transaction encountered transient lock contention and can be retried.',
       err,
+      true,
+    );
+  }
+
+  if (NON_RETRYABLE_TRANSACTION_PG_CODES.has(code)) {
+    throw new DatabaseTransactionError(
+      'PostgreSQL transaction failed due to a non-retryable constraint or query error.',
+      err,
+      false,
     );
   }
 

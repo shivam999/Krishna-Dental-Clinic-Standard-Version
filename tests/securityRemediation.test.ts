@@ -519,6 +519,7 @@ test('DEF-01: server.ts startup failure process logs sanitized error without lea
       PUBLIC_APP_URL: 'https://clinic.example',
       DESK_SESSION_SECRET: 'd'.repeat(48),
       PDF_SIGNING_SECRET: 'p'.repeat(48),
+      MFA_ENCRYPTION_KEY: 'mfa-sec-rem-key-1234567890123456789012',
       DATABASE_PROVIDER: 'postgres',
       DATABASE_URL: 'postgresql://kdc_app:TopSecretPasswordXYZ@127.0.0.1:59999/kdc_prod',
       SUPABASE_DB_CA_CERT: 'INVALID_CERT_SECRET_MARKER_987654',
@@ -775,6 +776,7 @@ test('DEF-03: Multi-instance server.ts processes share Redis rate limits across 
     CLINIC_DESK_PASSCODE: 'multi-instance-pass-2026',
     DESK_SESSION_SECRET: 'd'.repeat(48),
     PDF_SIGNING_SECRET: 'p'.repeat(48),
+    MFA_ENCRYPTION_KEY: 'mfa-sec-rem-key-1234567890123456789012',
     REDIS_URL: fakeRedis.url,
     REDIS_KEY_PREFIX: 'kdc:multi:',
   };

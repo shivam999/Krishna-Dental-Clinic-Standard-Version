@@ -52,10 +52,21 @@ export class DatabaseUnavailableError extends DatabaseError {
 }
 
 export class DatabaseTransactionError extends DatabaseError {
-  constructor(message = 'Database transaction failed and could not be committed.', cause?: unknown) {
+  readonly retryable: boolean;
+
+  constructor(
+    message = 'Database transaction failed and could not be committed.',
+    cause?: unknown,
+    retryable = false,
+  ) {
     super('DATABASE_TRANSACTION_ERROR', message, cause);
     this.name = 'DatabaseTransactionError';
+    this.retryable = retryable;
   }
+}
+
+export function isTransientRetryableDbError(err: unknown): boolean {
+  return err instanceof DatabaseTransactionError && err.retryable === true;
 }
 
 export class UniqueConstraintError extends DatabaseError {

@@ -474,6 +474,7 @@ test('AUD71-01: live server.ts returns HTTP 503 RATE_LIMIT_UNAVAILABLE during Re
       DESK_SESSION_SECRET: TEST_DESK_SECRET,
       PDF_SIGNING_SECRET: TEST_PDF_SECRET,
       PORTAL_SESSION_SECRET: TEST_PORTAL_SECRET,
+      MFA_ENCRYPTION_KEY: 'stage72-mfa-key-1234567890123456789012',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

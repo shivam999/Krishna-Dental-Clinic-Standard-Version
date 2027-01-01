@@ -235,3 +235,81 @@ export function verifyAndConsumeRecoveryCode(
   const remainingHashes = storedHashes.filter((_, idx) => idx !== matchedIdx);
   return { matched: true, remainingHashes };
 }
+
+const MIN_PRODUCTION_MFA_KEY_LENGTH = 32;
+const MIN_DEV_MFA_KEY_LENGTH = 16;
+
+function isWeakOrPlaceholderMfaKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  if (/^(.)\1+$/.test(key)) return true;
+  return (
+    lower.includes('changeme') ||
+    lower.includes('replace-with') ||
+    lower.includes('example') ||
+    lower === 'development-only-secret'
+  );
+}
+
+/**
+ * Resolves the MFA encryption seed key.
+ * - Production: requires a dedicated `MFA_ENCRYPTION_KEY` (>= 32 chars, distinct from `PORTAL_SESSION_SECRET`).
+ * - Development/Test: validates `MFA_ENCRYPTION_KEY` if set (>= 16 chars), or falls back to `fallbackSecret`.
+ */
+export function resolveMfaEncryptionKey(options: {
+  isProduction: boolean;
+  env?: Record<string, string | undefined>;
+  fallbackSecret?: string;
+}): string {
+  const env = options.env ?? process.env;
+  const configured = env.MFA_ENCRYPTION_KEY?.trim() ?? '';
+
+  if (options.isProduction) {
+    if (!configured) {
+      throw new Error(
+        '[SECURITY] MFA_ENCRYPTION_KEY is required in production and must not fall back to PORTAL_SESSION_SECRET.',
+      );
+    }
+    if (configured.length < MIN_PRODUCTION_MFA_KEY_LENGTH || isWeakOrPlaceholderMfaKey(configured)) {
+      throw new Error(
+        `[SECURITY] MFA_ENCRYPTION_KEY must be at least ${MIN_PRODUCTION_MFA_KEY_LENGTH} non-placeholder characters in production.`,
+      );
+    }
+    const portalSecret = env.PORTAL_SESSION_SECRET?.trim();
+    if (portalSecret && configured === portalSecret) {
+      throw new Error(
+        '[SECURITY] MFA_ENCRYPTION_KEY must be distinct from PORTAL_SESSION_SECRET in production.',
+      );
+    }
+    return configured;
+  }
+
+  if (configured) {
+    if (configured.length < MIN_DEV_MFA_KEY_LENGTH) {
+      throw new Error(
+        `[SECURITY] MFA_ENCRYPTION_KEY must be at least ${MIN_DEV_MFA_KEY_LENGTH} characters when set.`,
+      );
+    }
+    return configured;
+  }
+
+  const fallback = options.fallbackSecret?.trim() ?? '';
+  if (!fallback) {
+    throw new Error('[SECURITY] MFA encryption fallback secret is unavailable.');
+  }
+  return fallback;
+}
+
+/**
+ * Returns true when administrator MFA enrollment is required before accessing `/api/portal/admin/*`.
+ * Defaults to `true` in production unless explicitly set to `'false'`; defaults to `false` in dev/test unless `'true'`.
+ */
+export function isAdminMfaEnrollmentRequired(options: {
+  isProduction: boolean;
+  env?: Record<string, string | undefined>;
+}): boolean {
+  const env = options.env ?? process.env;
+  const raw = env.ADMIN_MFA_REQUIRED?.trim().toLowerCase();
+  if (raw === 'true') return true;
+  if (raw === 'false') return false;
+  return options.isProduction;
+}

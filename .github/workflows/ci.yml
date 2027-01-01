@@ -52,3 +52,72 @@ jobs:
         env:
           RESULT: ${{ job.status }}
         run: echo "Clinic CI result: **${RESULT}**" >> "$GITHUB_STEP_SUMMARY"
+
+  postgres-parity:
+    name: Isolated PostgreSQL TLS & Migration Parity
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Start disposable pinned TLS PostgreSQL 17.2 container on 127.0.0.1:55433
+        run: |
+          PG_DIR=/tmp/kdc-pg-ci
+          mkdir -p "$PG_DIR/certs"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+            -keyout "$PG_DIR/certs/server.key" \
+            -out "$PG_DIR/certs/server.crt" \
+            -subj "/CN=127.0.0.1" \
+            -addext "subjectAltName=IP:127.0.0.1,DNS:localhost"
+          chmod 644 "$PG_DIR/certs/server.crt"
+          chmod 600 "$PG_DIR/certs/server.key"
+          sudo chown 70:70 "$PG_DIR/certs/server.key"
+          docker run -d --name kdc-pg-ci \
+            -p 127.0.0.1:55433:5432 \
+            -e POSTGRES_USER=postgres \
+            -e POSTGRES_PASSWORD=ci_pg_owner_pass \
+            -e POSTGRES_DB=kdc_ci \
+            -v "$PG_DIR/certs:/certs:ro" \
+            postgres:17.2-alpine \
+            -c ssl=on \
+            -c ssl_cert_file=/certs/server.crt \
+            -c ssl_key_file=/certs/server.key
+          for i in $(seq 1 30); do
+            if docker exec kdc-pg-ci pg_isready -U postgres -d kdc_ci >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec kdc-pg-ci pg_isready -U postgres -d kdc_ci
+          docker exec -i -e PGPASSWORD=ci_pg_owner_pass kdc-pg-ci psql -U postgres -d kdc_ci -c "CREATE ROLE kdc_app LOGIN PASSWORD 'ci_pg_app_pass' NOBYPASSRLS;"
+          for f in supabase/migrations/*.sql; do
+            docker exec -i -e PGPASSWORD=ci_pg_owner_pass kdc-pg-ci psql -U postgres -d kdc_ci -v ON_ERROR_STOP=1 < "$f"
+          done
+
+      - name: Run PostgreSQL parity and integration tests (zero skips required)
+        run: |
+          set -o pipefail
+          npm test | tee /tmp/pg-ci-test.log
+          if grep -qE '^ℹ skipped [1-9]' /tmp/pg-ci-test.log; then
+            echo "ERROR: PostgreSQL parity CI detected skipped tests."
+            exit 1
+          fi
+        env:
+          KDC_FORBID_DEFAULT_SQLITE_PATH: 'true'
+          SUPABASE_DB_CA_PATH: /tmp/kdc-pg-ci/certs/server.crt
+          TEST_DATABASE_URL: postgres://kdc_app:ci_pg_app_pass@127.0.0.1:55433/kdc_ci
+          TEST_MIGRATION_DATABASE_URL: postgres://postgres:ci_pg_owner_pass@127.0.0.1:55433/kdc_ci
+          TEST_MIGRATION_APP_URL: postgres://kdc_app:ci_pg_app_pass@127.0.0.1:55433/kdc_ci
+
+      - name: Stop disposable PostgreSQL container
+        if: always()
+        run: docker rm -f kdc-pg-ci >/dev/null 2>&1 || true

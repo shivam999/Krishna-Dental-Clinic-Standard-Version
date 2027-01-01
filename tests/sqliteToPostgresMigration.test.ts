@@ -1189,6 +1189,7 @@ test(
         DATABASE_URL: liveAppUrl!,
         DESK_SESSION_SECRET: 'd'.repeat(48),
         PDF_SIGNING_SECRET: 'p'.repeat(48),
+        MFA_ENCRYPTION_KEY: 'mfa-mig-test-key-123456789012345678901',
         STAFF_PORTAL_USERNAME: 'rehearsal_staff',
         STAFF_PORTAL_PASSWORD: 'StaffPassword#Stage6',
         DOCTOR_PORTAL_USERNAME: 'dr_saravan_reh',

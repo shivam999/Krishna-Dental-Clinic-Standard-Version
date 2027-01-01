@@ -1,5 +1,7 @@
 # Implementation report
 
+> **Historical Note (Stage 4 Documentation Sync):** References below to `TechnologyShowcase.tsx` and the homepage `"Clinical standards"` section describe an earlier draft and are **not present** in the current `src/` tree.
+
 Companion to [audit-and-plan.md](./audit-and-plan.md). Everything below was actually executed or observed in this session.
 
 ---

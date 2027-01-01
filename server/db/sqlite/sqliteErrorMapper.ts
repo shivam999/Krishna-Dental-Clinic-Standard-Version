@@ -68,13 +68,23 @@ export function mapSqliteError(err: unknown): never {
   }
 
   if (
-    msg.includes('cannot start a transaction') ||
-    msg.includes('cannot commit') ||
-    msg.includes('SQLITE_BUSY')
+    msg.includes('SQLITE_BUSY') ||
+    msg.includes('database is locked') ||
+    msg.includes('SQLITE_BUSY_SNAPSHOT') ||
+    msg.includes('SQLITE_BUSY_RECOVERY')
   ) {
+    throw new DatabaseTransactionError(
+      'SQLite transaction encountered transient lock contention (SQLITE_BUSY).',
+      err,
+      true,
+    );
+  }
+
+  if (msg.includes('cannot start a transaction') || msg.includes('cannot commit')) {
     throw new DatabaseTransactionError(
       'SQLite transaction failed to acquire or commit a consistent lock.',
       err,
+      false,
     );
   }
 

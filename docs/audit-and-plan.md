@@ -1,5 +1,7 @@
 # Krishna Dental Clinic — Audit & Implementation Plan
 
+> **Historical Note (Stage 4 Documentation Sync):** References below to `TechnologyShowcase.tsx` and the homepage `"Clinical standards"` section describe an earlier draft and are **not present** in the current `src/` tree.
+
 **Scope:** quality, visual and consistency improvements to the existing Light v8 / Dark v11 website.
 **Hard constraint:** the application is not rebuilt. `server.ts`, the database, authentication, the booking API contract and all routes are untouched.
 
