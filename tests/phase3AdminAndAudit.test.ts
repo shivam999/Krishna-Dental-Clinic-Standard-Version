@@ -175,7 +175,12 @@ test('Phase 3: Admin RBAC, WRONG_PORTAL messaging, refund separation, deactivati
 
   try {
     // 1. Create a synthetic appointment through the real public booking endpoint
-    const todayIso = getIstTodayIso();
+    const baseDate = new Date(`${getIstTodayIso()}T00:00:00Z`);
+    baseDate.setUTCDate(baseDate.getUTCDate() + 1);
+    if (baseDate.getUTCDay() === 0) {
+      baseDate.setUTCDate(baseDate.getUTCDate() + 1);
+    }
+    const todayIso = baseDate.toISOString().slice(0, 10);
     const createAppt = await requestRaw({
       port,
       method: 'POST',
