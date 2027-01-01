@@ -16,6 +16,7 @@
     "test": "tsx --test --test-concurrency=1 tests/*.test.ts"
   },
   "dependencies": {
+    "@sentry/node": "^11.30.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/google.maps": "^3.67.1",
     "@vis.gl/react-google-maps": "^1.10.2",

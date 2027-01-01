@@ -30,6 +30,10 @@ export function ClinicImage({
 }: ClinicImageProps) {
   const [hasError, setHasError] = useState(false);
 
+  if (!src || !src.trim()) {
+    return null;
+  }
+
   if (hasError) {
     return (
       <div

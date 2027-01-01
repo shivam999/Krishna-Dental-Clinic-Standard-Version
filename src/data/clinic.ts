@@ -29,6 +29,10 @@ export type PageRoute =
   | 'vision'
   | 'shoutout'
   | 'booking'
+  | 'contact'
+  | 'faq'
+  | 'privacy'
+  | 'terms'
   | 'desk'
   | 'portal-select'
   | 'staff-login'
@@ -187,7 +191,6 @@ export const CLINIC_INFO = {
     'https://wa.me/919948604141?text=Hello%20Krishna%20Dental%20Clinic%2C%20I%20would%20like%20to%20book%20an%20appointment.',
   hoursWeekday: '9:00 AM – 8:00 PM',
   hoursSunday: '10:30 AM – 3:00 PM',
-  consultationFee: '₹300',
   mapsUrl:
     'https://maps.google.com/?q=Opposite+Sri+Venkateswara+Arya+Vysya+Kalyana+Mandapam+Chilakaluripet+522616',
 } as const;

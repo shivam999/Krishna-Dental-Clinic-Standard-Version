@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { MapPin, Navigation, Phone } from 'lucide-react';
+import { ArrowRight, MapPin, Navigation, Phone } from 'lucide-react';
 import {
   CLINIC_IMAGES,
   CLINIC_INFO,
+  HOMEPAGE_TREATMENTS,
   type BookingRequest,
   type PageRoute,
 } from '../data/clinic';
@@ -331,6 +332,74 @@ export function HomePage({ onNavigate, savedBookings, onSubmitBooking }: HomePag
 
       {/* Concise Vision & Core Pillars Preview */}
       <HomeVisionPreview onReadFullVision={() => onNavigate?.('vision')} />
+
+      {/* Treatment Highlights */}
+      <section
+        aria-labelledby="home-treatments-heading-dark"
+        className="bg-surface border-t border-outline-variant/80 py-gutter-xl md:py-section"
+      >
+        <div className="max-w-6xl mx-auto px-gutter-md md:px-page-margin flex flex-col gap-gutter-lg">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-gutter-md">
+            <div className="flex flex-col gap-gutter-xs max-w-2xl">
+              <p className="font-label text-label-md text-primary tracking-wide uppercase">
+                Treatments &amp; Services
+              </p>
+              <h2
+                id="home-treatments-heading-dark"
+                className="font-headline text-headline-lg-mobile md:text-headline-lg text-on-surface text-balance"
+              >
+                Focused dental care tailored to your visit
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate?.('treatments')}
+              className="glass-sheen inline-flex items-center justify-center gap-2 min-h-11 px-5 py-2.5 rounded-full border border-outline bg-surface-container-lowest text-primary hover:border-primary hover:bg-surface-variant font-label text-label-md cursor-pointer self-start md:self-auto whitespace-nowrap"
+            >
+              <span>View all treatments</span>
+              <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter-md">
+            {HOMEPAGE_TREATMENTS.map((item, idx) => (
+              <ScrollReveal
+                as="article"
+                key={item.id}
+                delayMs={Math.min(idx * 50, 200)}
+                className="glass-surface glass-sheen glass-ambient-glow rounded-xl p-gutter-md md:p-gutter-lg flex flex-col justify-between gap-gutter-md lux-card-hover"
+              >
+                <div className="flex flex-col gap-1.5">
+                  <span className="font-label text-label-sm text-primary uppercase tracking-wider">
+                    {item.subtitle}
+                  </span>
+                  <h3 className="font-title text-title-lg text-on-surface">{item.title}</h3>
+                  <p className="font-body text-body-sm text-on-surface-variant leading-relaxed">
+                    {item.description}
+                  </p>
+                </div>
+                <div className="pt-3 border-t border-outline-variant flex items-center justify-between gap-3">
+                  <span className="font-mono text-label-md text-on-surface-variant tabular-nums">
+                    {item.durationOrVisits}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onNavigate?.('booking', {
+                        reason: item.bookingReason,
+                        scrollToForm: true,
+                      })
+                    }
+                    className="min-h-11 px-4 py-2 rounded-full bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container font-label text-label-md cursor-pointer whitespace-nowrap"
+                  >
+                    {item.actionLabel}
+                  </button>
+                </div>
+              </ScrollReveal>
+            ))}
+          </div>
+        </div>
+      </section>
 
       {/* Clinic Hours & Directions in Chilakaluripet */}
       <section

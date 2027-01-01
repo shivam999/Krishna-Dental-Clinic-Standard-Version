@@ -64,6 +64,7 @@ import {
   createCentralizedErrorHandler,
   formatSanitizedStartupError,
 } from './server/securityLogging.ts';
+import { initSentryMonitoring } from './server/sentryMonitoring.ts';
 import {
   createRateLimiterFromEnv,
   RateLimiterServiceUnavailableError,
@@ -466,7 +467,9 @@ function buildSecurityCspHeader(): string {
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://maps.googleapis.com https://maps.gstatic.com",
     "font-src 'self' https://fonts.gstatic.com data:",
     "img-src 'self' data: blob: https://maps.googleapis.com https://maps.gstatic.com https://*.googleapis.com https://*.gstatic.com https://*.ggpht.com",
-    "connect-src 'self' blob: https://maps.googleapis.com https://maps.gstatic.com https://*.googleapis.com https://*.gstatic.com",
+    `connect-src 'self' blob: https://maps.googleapis.com https://maps.gstatic.com https://*.googleapis.com https://*.gstatic.com${
+      IS_PRODUCTION ? '' : ' ws://127.0.0.1:* ws://localhost:*'
+    }`,
     "frame-src 'self' https://www.google.com https://maps.google.com",
     "worker-src 'self' blob:",
   ].join('; ');
@@ -1059,6 +1062,52 @@ async function sendClinicEmailAlert(
   if (!result.sent) {
     console.error(
       `Clinic email alert failed (reason=${result.reason}${result.status ? `, status=${result.status}` : ''})`,
+    );
+    return false;
+  }
+  return true;
+}
+
+async function sendClinicContactEmailAlert(options: {
+  referenceId: string;
+  name: string;
+  phone: string;
+  email?: string;
+  subject: string;
+  message: string;
+}): Promise<boolean> {
+  const resendApiKey = process.env.RESEND_API_KEY?.trim();
+  const clinicEmail = process.env.CLINIC_NOTIFY_EMAIL?.trim();
+  const fromEmail = resolveEmailFromAddress({ isProduction: IS_PRODUCTION, env: process.env });
+
+  if (!resendApiKey || !clinicEmail || !fromEmail) return false;
+
+  const textBody = [
+    `Reference: ${options.referenceId}`,
+    `From: ${options.name}`,
+    `Mobile: ${options.phone}`,
+    ...(options.email ? [`Email: ${options.email}`] : []),
+    `Subject: ${options.subject}`,
+    '',
+    options.message,
+  ].join('\n');
+
+  const result = await sendResendEmail(
+    {
+      apiKey: resendApiKey,
+      from: fromEmail,
+      to: clinicEmail,
+      subject: `[Contact Inquiry ${options.referenceId}] ${options.subject}`,
+      text: textBody,
+      idempotencyKey: `kdc-contact-${options.referenceId}`,
+    },
+    fetch,
+    { dedupRegistry: sentEmailDedupRegistry },
+  );
+
+  if (!result.sent) {
+    console.error(
+      `Clinic contact email alert failed (ref=${options.referenceId}, reason=${result.reason}${result.status ? `, status=${result.status}` : ''})`,
     );
     return false;
   }
@@ -1698,6 +1747,7 @@ function parsePaymentFilterQuery(query: Request['query']): PaymentFilterOptions 
 }
 
 export async function startServer() {
+  initSentryMonitoring({ isProduction: IS_PRODUCTION, env: process.env });
   resolveMfaEncryptionKey({
     isProduction: IS_PRODUCTION,
     env: process.env,
@@ -1906,6 +1956,81 @@ export async function startServer() {
     const bookedSlotMinutes = await activeRuntime.bookings.getBookedSlotMinutesForDate(visitDate);
     res.setHeader('Cache-Control', 'no-store');
     res.status(200).json({ visitDate, bookedSlotMinutes });
+  }));
+
+  // Public contact inquiry endpoint (rate-limited, validated, zero PII logged)
+  app.post('/api/contact', asyncHandler(async (req: Request, res: Response) => {
+    const clientIp = getClientIp(req);
+    const clientKey = `contact:${clientIp}`;
+    if (
+      !(await enforceEndpointRateLimit(
+        res,
+        clientKey,
+        RATE_LIMIT_WINDOW_MS,
+        RATE_LIMIT_MAX_REQUESTS,
+        `Too many contact inquiries. Please wait a few minutes or call the clinic at ${CLINIC_PHONE_CONTACT}.`,
+      ))
+    ) {
+      return;
+    }
+
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      res.status(400).json({ error: 'Invalid contact inquiry payload.' });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown>;
+    const name = cleanText(body.name, 100);
+    if (name.length < 2) {
+      res.status(400).json({ error: 'Your name (at least 2 characters) is required.' });
+      return;
+    }
+
+    const rawPhone = typeof body.phone === 'string' ? body.phone.replace(/\D/g, '') : '';
+    const phone = rawPhone.length === 12 && rawPhone.startsWith('91') ? rawPhone.slice(2) : rawPhone;
+    if (!/^[6-9]\d{9}$/.test(phone)) {
+      res.status(400).json({ error: 'A valid 10-digit Indian mobile number is required.' });
+      return;
+    }
+
+    const emailValidation = validateAndNormalizeOptionalEmail(body.email);
+    if (!emailValidation.ok) {
+      res.status(400).json({ error: emailValidation.error });
+      return;
+    }
+
+    const subject = cleanText(body.subject, 120);
+    if (subject.length < 2) {
+      res.status(400).json({ error: 'Please enter a brief subject for your inquiry.' });
+      return;
+    }
+
+    const message = cleanText(body.message, 1500);
+    if (message.length < 10) {
+      res.status(400).json({ error: 'Please enter a message of at least 10 characters.' });
+      return;
+    }
+
+    const referenceId = `KDC-INQ-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const submittedAt = new Date().toISOString();
+    const notified = await sendClinicContactEmailAlert({
+      referenceId,
+      name,
+      phone,
+      email: emailValidation.value,
+      subject,
+      message,
+    });
+    console.info(`[CONTACT INQUIRY] received (${referenceId}, notified=${notified})`);
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(201).json({
+      ok: true,
+      referenceId,
+      submittedAt,
+      clinicPhone: CLINIC_PHONE_CONTACT,
+      notified,
+    });
   }));
 
   // Primary booking creation endpoint with server-side schedule, abuse caps & atomic slot conflict check

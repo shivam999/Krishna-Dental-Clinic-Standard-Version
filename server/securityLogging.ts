@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import { captureSafeException } from './sentryMonitoring.ts';
 
 /**
  * Returns a redacted, parameter-template URL path safe for error logs.
@@ -90,6 +91,7 @@ export function createCentralizedErrorHandler(
 
     const safeName = err instanceof Error ? err.name : 'UnknownError';
     logError(`[HTTP ERROR] ${req.method} ${safePath} (${safeName})`);
+    captureSafeException(err, { method: req.method, path: safePath, statusCode: 500 });
 
     if (res.headersSent) {
       return;

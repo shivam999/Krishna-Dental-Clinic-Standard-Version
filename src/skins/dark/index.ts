@@ -52,6 +52,10 @@ export const darkSkin = {
     import('../../pages/TreatmentsPage').then((m) => ({ default: m.TreatmentsPage })),
   ),
   VisionPage: lazy(() => import('../../pages/VisionPage').then((m) => ({ default: m.VisionPage }))),
+  ContactPage: lazy(() => import('../../pages/ContactPage').then((m) => ({ default: m.ContactPage }))),
+  FaqPage: lazy(() => import('../../pages/FaqPage').then((m) => ({ default: m.FaqPage }))),
+  PrivacyPage: lazy(() => import('../../pages/PrivacyPage').then((m) => ({ default: m.PrivacyPage }))),
+  TermsPage: lazy(() => import('../../pages/TermsPage').then((m) => ({ default: m.TermsPage }))),
 };
 
 export default darkSkin;

@@ -142,6 +142,34 @@ export function Footer({ onNavigate }: FooterProps) {
             </button>
             <button
               type="button"
+              onClick={() => onNavigate('contact')}
+              className="inline-flex items-center min-h-11 py-2 font-body text-body-sm text-on-surface-variant hover:text-primary cursor-pointer"
+            >
+              Contact &amp; Directions
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('faq')}
+              className="inline-flex items-center min-h-11 py-2 font-body text-body-sm text-on-surface-variant hover:text-primary cursor-pointer"
+            >
+              Patient FAQ
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('privacy')}
+              className="inline-flex items-center min-h-11 py-2 font-body text-body-sm text-on-surface-variant hover:text-primary cursor-pointer"
+            >
+              Privacy Policy
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('terms')}
+              className="inline-flex items-center min-h-11 py-2 font-body text-body-sm text-on-surface-variant hover:text-primary cursor-pointer"
+            >
+              Terms of Use
+            </button>
+            <button
+              type="button"
               onClick={() => onNavigate('portal-select')}
               className="inline-flex items-center min-h-11 py-2 font-body text-body-sm text-on-surface-variant hover:text-primary cursor-pointer"
             >

@@ -577,7 +577,11 @@ export function Header({ currentPage, onNavigate, savedCount }: HeaderProps) {
           >
             <div className="max-w-6xl mx-auto flex flex-col gap-gutter-md">
               <nav aria-label="Mobile navigation" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {HEADER_NAV_ITEMS.map(([page, label]) => (
+                {[
+                  ...HEADER_NAV_ITEMS,
+                  ['contact', 'Contact & Directions'] as const,
+                  ['faq', 'Patient FAQ'] as const,
+                ].map(([page, label]) => (
                   <button
                     key={page}
                     type="button"

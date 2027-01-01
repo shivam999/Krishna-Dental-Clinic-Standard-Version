@@ -16,8 +16,23 @@ const SHOUTOUTS_STORAGE_KEY = 'krishna_dental_shoutouts_v2';
 const APPRECIATED_STORAGE_KEY = 'krishna_dental_shoutout_likes_v2';
 const LEGACY_BOOKINGS_STORAGE_KEY = 'krishna_dental_bookings_v1';
 
+const PUBLIC_PATH_MAP: Record<string, PageRoute> = {
+  '/treatments': 'treatments',
+  '/awards': 'awards',
+  '/vision': 'vision',
+  '/shoutout': 'shoutout',
+  '/booking': 'booking',
+  '/contact': 'contact',
+  '/faq': 'faq',
+  '/privacy': 'privacy',
+  '/terms': 'terms',
+};
+
 function readInitialRoute(): PageRoute {
-  const pathname = window.location.pathname.replace(/\/+$/, '');
+  const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
+  if (pathname in PUBLIC_PATH_MAP) {
+    return PUBLIC_PATH_MAP[pathname];
+  }
   if (pathname === '/desk') {
     return 'desk';
   }
@@ -49,6 +64,10 @@ function readInitialRoute(): PageRoute {
     hash === 'vision' ||
     hash === 'shoutout' ||
     hash === 'booking' ||
+    hash === 'contact' ||
+    hash === 'faq' ||
+    hash === 'privacy' ||
+    hash === 'terms' ||
     hash === 'desk' ||
     hash === 'portal-select' ||
     hash === 'staff-login' ||
@@ -153,6 +172,10 @@ function AppContent() {
       vision: 'Vision & Clinical Philosophy — Krishna Dental Clinic',
       shoutout: 'Patient ShoutOuts — Krishna Dental Clinic',
       booking: 'Book an Appointment — Krishna Dental Clinic',
+      contact: 'Contact & Directions — Krishna Dental Clinic',
+      faq: 'Frequently Asked Questions — Krishna Dental Clinic',
+      privacy: 'Privacy Policy — Krishna Dental Clinic',
+      terms: 'Terms of Use — Krishna Dental Clinic',
       desk: 'Clinic Desk Bookings — Krishna Dental Clinic',
       'portal-select': 'Staff & Doctor Portals — Krishna Dental Clinic',
       'staff-login': 'Staff Portal Login — Krishna Dental Clinic',
@@ -199,7 +222,8 @@ function AppContent() {
       currentPath === '/portals' ||
       currentPath.startsWith('/admin') ||
       currentPath.startsWith('/staff') ||
-      currentPath.startsWith('/doctor')
+      currentPath.startsWith('/doctor') ||
+      currentPath in PUBLIC_PATH_MAP
     ) {
       window.history.pushState(null, '', page === 'home' ? '/' : `/#${page}`);
     } else {
@@ -294,6 +318,10 @@ function AppContent() {
     ShoutOutPage,
     TreatmentsPage,
     VisionPage,
+    ContactPage,
+    FaqPage,
+    PrivacyPage,
+    TermsPage,
     PortalSelectionPage,
     StaffLoginPage,
     DoctorLoginPage,
@@ -368,6 +396,10 @@ function AppContent() {
             {currentPage === 'treatments' && <TreatmentsPage onNavigate={handleNavigate} />}
             {currentPage === 'awards' && <AwardsPage onNavigate={handleNavigate} />}
             {currentPage === 'vision' && <VisionPage onNavigate={handleNavigate} />}
+            {currentPage === 'contact' && <ContactPage onNavigate={handleNavigate} />}
+            {currentPage === 'faq' && <FaqPage onNavigate={handleNavigate} />}
+            {currentPage === 'privacy' && <PrivacyPage onNavigate={handleNavigate} />}
+            {currentPage === 'terms' && <TermsPage onNavigate={handleNavigate} />}
             {currentPage === 'shoutout' && (
               <ShoutOutPage
                 shoutouts={shoutouts}

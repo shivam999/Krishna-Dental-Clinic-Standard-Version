@@ -354,3 +354,60 @@ export async function deleteDeskAppointment(
   }
   return { ok: true };
 }
+
+export interface ContactInquiryInput {
+  name: string;
+  phone: string;
+  email?: string;
+  subject: string;
+  message: string;
+}
+
+export type ContactInquiryResponse =
+  | {
+      ok: true;
+      referenceId: string;
+      submittedAt: string;
+      clinicPhone: string;
+    }
+  | {
+      ok: false;
+      status: number;
+      error: string;
+    };
+
+export async function submitContactInquiry(
+  input: ContactInquiryInput,
+): Promise<ContactInquiryResponse> {
+  try {
+    const res = await fetch('/api/contact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        error:
+          typeof data.error === 'string' && data.error
+            ? data.error
+            : 'Unable to send your inquiry right now. Please call the clinic directly.',
+      };
+    }
+    return {
+      ok: true,
+      referenceId: typeof data.referenceId === 'string' ? data.referenceId : 'KDC-INQ',
+      submittedAt:
+        typeof data.submittedAt === 'string' ? data.submittedAt : new Date().toISOString(),
+      clinicPhone: typeof data.clinicPhone === 'string' ? data.clinicPhone : '099486 04141',
+    };
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      error: 'Network error while sending your inquiry. Please call the clinic directly.',
+    };
+  }
+}
