@@ -50,8 +50,9 @@ jobs:
       - name: Report CI outcome
         if: always()
         env:
-          RESULT: ${{ job.status }}
-        run: echo "Clinic CI result: **${RESULT}**" >> "$GITHUB_STEP_SUMMARY"
+          RESULT: "${{ job.status }}"
+        run: |
+          echo "Clinic CI result: **${RESULT}**" >> "$GITHUB_STEP_SUMMARY"
 
   postgres-parity:
     name: Isolated PostgreSQL TLS & Migration Parity
