@@ -103,8 +103,11 @@ jobs:
           done
           docker exec kdc-pg-ci pg_isready -h 127.0.0.1 -U postgres -d kdc_ci
           docker exec -i -e PGPASSWORD=ci_pg_owner_pass kdc-pg-ci psql -h 127.0.0.1 -U postgres -d kdc_ci -c "CREATE ROLE kdc_app LOGIN PASSWORD 'ci_pg_app_pass' NOBYPASSRLS;"
-          for f in supabase/migrations/*.sql; do
-            docker exec -i -e PGPASSWORD=ci_pg_owner_pass kdc-pg-ci psql -h 127.0.0.1 -U postgres -d kdc_ci -v ON_ERROR_STOP=1 < "$f"
+          docker exec -i -e PGPASSWORD=ci_pg_owner_pass kdc-pg-ci psql -h 127.0.0.1 -U postgres -d kdc_ci -c "CREATE DATABASE kdc_stage6_rehearsal;"
+          for db in kdc_ci kdc_stage6_rehearsal; do
+            for f in supabase/migrations/*.sql; do
+              docker exec -i -e PGPASSWORD=ci_pg_owner_pass kdc-pg-ci psql -h 127.0.0.1 -U postgres -d "$db" -v ON_ERROR_STOP=1 < "$f"
+            done
           done
 
       - name: Run PostgreSQL parity and integration tests (zero skips required)
@@ -119,8 +122,8 @@ jobs:
           KDC_FORBID_DEFAULT_SQLITE_PATH: 'true'
           SUPABASE_DB_CA_PATH: /tmp/kdc-pg-ci/certs/server.crt
           TEST_DATABASE_URL: postgres://kdc_app:ci_pg_app_pass@127.0.0.1:55433/kdc_ci
-          TEST_MIGRATION_DATABASE_URL: postgres://postgres:ci_pg_owner_pass@127.0.0.1:55433/kdc_ci
-          TEST_MIGRATION_APP_URL: postgres://kdc_app:ci_pg_app_pass@127.0.0.1:55433/kdc_ci
+          TEST_MIGRATION_DATABASE_URL: postgres://postgres:ci_pg_owner_pass@127.0.0.1:55433/kdc_stage6_rehearsal
+          TEST_MIGRATION_APP_URL: postgres://kdc_app:ci_pg_app_pass@127.0.0.1:55433/kdc_stage6_rehearsal
 
       - name: Stop disposable PostgreSQL container
         if: always()

@@ -1,0 +1,8 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow synthetic test-only keys and fixtures under tests/"
+paths = [
+  '''^tests/.*''',
+]
