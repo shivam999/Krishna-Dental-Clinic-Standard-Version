@@ -2,7 +2,10 @@
 useDefault = true
 
 [allowlist]
-description = "Allow synthetic test-only keys and fixtures under tests/"
+description = "Allow synthetic test-only keys under tests/ and non-secret browser localStorage key names"
 paths = [
   '''^tests/.*''',
+]
+regexes = [
+  '''krishna_dental_shoutouts_v2''',
 ]
